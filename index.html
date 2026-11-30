@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-accent="blue" data-controls="hybrid" data-depth-blur="on">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AuraOS — macOS × Windows Hybrid Design OS</title>
+  <meta name="description" content="AuraOS — A browser-based macOS × Windows 11 hybrid Design OS with Explorer, 15 interactive apps, Boot Manager, and frosted glass window management." />
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/os.css" />
+</head>
+<body class="os-booting">
+  <!-- Desktop Wallpaper Layer -->
+  <div id="wallpaper" class="wallpaper wp-aura" aria-hidden="true"></div>
+
+  <!-- Desktop Canvas (Full-bleed top to bottom) -->
+  <main id="desktop" class="desktop" tabindex="0">
+    <!-- Desktop Icons Grid -->
+    <div id="desktop-icons" class="desktop-icons" aria-label="Desktop Shortcuts"></div>
+
+    <!-- Desktop Widgets (Top Right Corner) -->
+    <aside id="desktop-widget" class="desktop-widget" aria-label="Clock & Quick Status">
+      <div class="widget-clock-row">
+        <div id="widget-time" class="widget-time">15:54</div>
+        <div class="widget-meta">
+          <div id="widget-day" class="widget-day">Sunday</div>
+          <div id="widget-date" class="widget-date">November 29, 2026</div>
+        </div>
+      </div>
+      <div class="widget-divider"></div>
+      <div class="widget-stats">
+        <button class="widget-chip" data-launch="explorer">
+          <span class="dot dot-blue"></span>
+          <span id="widget-files-count">10 files</span>
+        </button>
+        <button class="widget-chip" data-launch="notes">
+          <span class="dot dot-amber"></span>
+          <span>Quick Note</span>
+        </button>
+        <button class="widget-chip" data-launch="studio">
+          <span class="dot dot-rose"></span>
+          <span>Canvas</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Marquee Selection Box -->
+    <div id="selection-box" class="selection-box hidden"></div>
+
+    <!-- Snap Preview Overlay (Windows 11 Aero Snap) -->
+    <div id="snap-preview" class="snap-preview hidden"></div>
+
+    <!-- Window Layer -->
+    <div id="windows-layer" class="windows-layer"></div>
+  </main>
+
+  <!-- ======================================================================
+       3-Island Bottom Floating Bar:
+       [Left: OS & App Menu Pill]   [Center: Dock]   [Right: System & Clock Pill]
+       ====================================================================== -->
+  <footer id="bottom-nav" class="bottom-nav" aria-label="Taskbar Navigation">
+    <!-- Left Detached Pill: OS Menu + Active App + App Menus -->
+    <div id="nav-left-pill" class="nav-pill nav-left-pill" role="menubar" aria-label="Application Menu">
+      <button id="os-menu-btn" class="pill-menu-btn os-brand-btn" aria-haspopup="true" aria-expanded="false" title="AuraOS System Menu">
+        <svg class="brand-glyph" viewBox="0 0 24 24" width="15" height="15" fill="none">
+          <rect x="2.5" y="2.5" width="8.5" height="8.5" rx="2.5" fill="currentColor" opacity="0.95"/>
+          <rect x="13" y="2.5" width="8.5" height="8.5" rx="4.25" fill="currentColor" opacity="0.72"/>
+          <rect x="2.5" y="13" width="8.5" height="8.5" rx="4.25" fill="currentColor" opacity="0.72"/>
+          <rect x="13" y="13" width="8.5" height="8.5" rx="2.5" fill="currentColor" opacity="0.95"/>
+        </svg>
+      </button>
+      <span id="active-app-name" class="pill-app-name">Finder</span>
+      <span class="pill-mini-sep"></span>
+      <nav id="menubar-menus" class="pill-menus">
+        <button class="pill-menu-btn" data-menu="file">File</button>
+        <button class="pill-menu-btn" data-menu="edit">Edit</button>
+        <button class="pill-menu-btn" data-menu="view">View</button>
+        <button class="pill-menu-btn" data-menu="window">Window</button>
+        <button class="pill-menu-btn" data-menu="help">Help</button>
+      </nav>
+    </div>
+
+    <!-- Center Floating Dock / Windows 11 Taskbar -->
+    <div id="dock" class="dock" role="toolbar" aria-label="Taskbar & Dock">
+      <button id="start-btn" class="dock-item start-item" title="Start Menu (Alt+S)" aria-haspopup="true" aria-expanded="false">
+        <span class="dock-icon start-glyph">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none">
+            <rect x="3" y="3" width="8" height="8" rx="2.2" fill="url(#winGrad1)"/>
+            <rect x="13" y="3" width="8" height="8" rx="4" fill="url(#winGrad2)"/>
+            <rect x="3" y="13" width="8" height="8" rx="4" fill="url(#winGrad2)"/>
+            <rect x="13" y="13" width="8" height="8" rx="2.2" fill="url(#winGrad1)"/>
+            <defs>
+              <linearGradient id="winGrad1" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#60A5FA"/>
+                <stop offset="1" stop-color="#2563EB"/>
+              </linearGradient>
+              <linearGradient id="winGrad2" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#38BDF8"/>
+                <stop offset="1" stop-color="#818CF8"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </span>
+        <span class="dock-tooltip">Start</span>
+      </button>
+
+      <div class="dock-separator"></div>
+
+      <!-- Dynamic App Icons Container -->
+      <div id="dock-apps" class="dock-apps"></div>
+
+      <div class="dock-separator"></div>
+
+      <button id="trash-btn" class="dock-item" data-launch="explorer" data-path="/Trash" title="Trash / Recycle Bin">
+        <span class="dock-icon icon-trash">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 6h18"/>
+            <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/>
+            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+            <path d="M10 11v6M14 11v6"/>
+          </svg>
+        </span>
+        <span class="dock-tooltip">Trash</span>
+      </button>
+    </div>
+
+    <!-- Right Detached Pill: Spotlight + Control Center + Status + Clock -->
+    <div id="nav-right-pill" class="nav-pill nav-right-pill" aria-label="System Tray and Clock">
+      <button id="spotlight-trigger" class="pill-icon-btn" title="Spotlight Search (Ctrl+K)">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7"/>
+          <path d="m20 20-3.5-3.5"/>
+        </svg>
+      </button>
+      <button id="control-center-trigger" class="pill-icon-btn" title="Control Center">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <rect x="3" y="5" width="18" height="6" rx="3"/>
+          <circle cx="15" cy="8" r="1.5" fill="currentColor"/>
+          <rect x="3" y="13" width="18" height="6" rx="3"/>
+          <circle cx="9" cy="16" r="1.5" fill="currentColor"/>
+        </svg>
+      </button>
+      <div class="tray-status-icons" title="Wi-Fi Connected · Battery 96%">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
+          <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+          <circle cx="12" cy="19.5" r="1" fill="currentColor"/>
+        </svg>
+        <span class="battery-badge">
+          <span class="battery-level"></span>
+        </span>
+      </div>
+      <span class="pill-mini-sep"></span>
+      <button id="clock-trigger" class="tray-clock-btn" title="Calendar & Notifications">
+        <span id="menubar-time" class="tray-clock-time">15:54</span>
+        <span id="menubar-date" class="tray-clock-date">29/11/2026</span>
+      </button>
+    </div>
+  </footer>
+
+  <!-- Dropdown Menu Portal (Opens UPWARD from Bottom-Left Pill) -->
+  <div id="menubar-dropdown" class="glass-popover menubar-dropdown hidden" role="menu"></div>
+
+  <!-- Windows 11 × macOS Start Menu Flyout -->
+  <section id="start-menu" class="glass-panel start-menu hidden" aria-label="Start Menu">
+    <div class="start-search-wrap">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <circle cx="11" cy="11" r="7"/>
+        <path d="m20 20-3.5-3.5"/>
+      </svg>
+      <input id="start-search-input" type="text" placeholder="Search apps, files, settings, or commands..." autocomplete="off" />
+      <kbd>Ctrl K</kbd>
+    </div>
+
+    <div class="start-section">
+      <div class="start-section-header">
+        <span>Pinned Apps</span>
+        <button class="subtle-pill-btn" id="start-open-explorer">All Files →</button>
+      </div>
+      <div id="start-apps-grid" class="start-apps-grid"></div>
+    </div>
+
+    <div class="start-section">
+      <div class="start-section-header">
+        <span>Recent &amp; Quick Files</span>
+      </div>
+      <div id="start-recent-list" class="start-recent-list"></div>
+    </div>
+
+    <div class="start-footer">
+      <div class="start-user">
+        <div class="user-avatar">AD</div>
+        <div class="user-info">
+          <span class="user-name">Aura Designer</span>
+          <span class="user-role">Local Administrator</span>
+        </div>
+      </div>
+      <div class="start-power-actions">
+        <button class="icon-circle-btn" id="start-settings-btn" title="Settings">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+        <button class="icon-circle-btn" id="start-reboot-btn" title="Restart to Boot Menu">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-3-6.7"/>
+            <path d="M21 3v6h-6"/>
+          </svg>
+        </button>
+        <button class="icon-circle-btn" id="start-lock-btn" title="Lock Screen">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="11" width="16" height="10" rx="2"/>
+            <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- macOS Spotlight Command Palette -->
+  <div id="spotlight-overlay" class="spotlight-overlay hidden" role="dialog" aria-modal="true" aria-label="Spotlight Search">
+    <div class="glass-panel spotlight-box">
+      <div class="spotlight-input-row">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7"/>
+          <path d="m20 20-3.5-3.5"/>
+        </svg>
+        <input id="spotlight-input" type="text" placeholder="Spotlight Search — apps, files, or math (e.g. 144 * 12)..." autocomplete="off" />
+        <kbd>ESC</kbd>
+      </div>
+      <div id="spotlight-results" class="spotlight-results"></div>
+    </div>
+  </div>
+
+  <!-- Control Center (Opens UPWARD from Bottom-Right Pill) -->
+  <aside id="control-center" class="glass-panel control-center hidden" aria-label="Control Center">
+    <div class="cc-toggles-grid">
+      <button class="cc-tile active" data-cc-toggle="wifi">
+        <span class="cc-tile-icon">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/>
+          </svg>
+        </span>
+        <span class="cc-tile-text"><strong>Wi-Fi</strong><small>Aura Fiber 6G</small></span>
+      </button>
+      <button class="cc-tile active" data-cc-toggle="bluetooth">
+        <span class="cc-tile-icon">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m7 7 10 10-5 5V2l5 5L7 17"/>
+          </svg>
+        </span>
+        <span class="cc-tile-text"><strong>Bluetooth</strong><small>Connected</small></span>
+      </button>
+      <button class="cc-tile" data-cc-toggle="focus">
+        <span class="cc-tile-icon">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </span>
+        <span class="cc-tile-text"><strong>Focus</strong><small>Off</small></span>
+      </button>
+      <button class="cc-tile" id="cc-theme-btn">
+        <span class="cc-tile-icon">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+        </span>
+        <span class="cc-tile-text"><strong>Appearance</strong><small id="cc-theme-label">Dark Mode</small></span>
+      </button>
+    </div>
+
+    <div class="cc-slider-card">
+      <div class="cc-slider-label">
+        <span>Display Brightness</span>
+        <span id="cc-brightness-val">100%</span>
+      </div>
+      <input id="cc-brightness" type="range" min="45" max="115" value="100" />
+    </div>
+
+    <div class="cc-slider-card">
+      <div class="cc-slider-label">
+        <span>System Sound</span>
+        <span id="cc-volume-val">75%</span>
+      </div>
+      <input id="cc-volume" type="range" min="0" max="100" value="75" />
+    </div>
+
+    <div class="cc-footer-row">
+      <button class="subtle-pill-btn" id="cc-controls-toggle">Controls: Hybrid</button>
+      <button class="subtle-pill-btn" id="cc-open-settings">All Settings</button>
+    </div>
+  </aside>
+
+  <!-- Calendar & Notification Center Flyout (Opens UPWARD from Bottom-Right Pill) -->
+  <aside id="calendar-panel" class="glass-panel calendar-panel hidden" aria-label="Calendar and Notifications">
+    <div class="cal-header">
+      <div>
+        <div id="cal-live-clock" class="cal-live-clock">15:54:00</div>
+        <div id="cal-live-date" class="cal-live-date">Sunday, November 29, 2026</div>
+      </div>
+      <button class="subtle-pill-btn" data-launch="clock">Clock App</button>
+    </div>
+
+    <div class="cal-month-nav">
+      <button id="cal-prev" class="icon-circle-btn" aria-label="Previous Month">‹</button>
+      <strong id="cal-month-label">November 2026</strong>
+      <button id="cal-next" class="icon-circle-btn" aria-label="Next Month">›</button>
+    </div>
+    <div class="cal-weekdays">
+      <span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span>
+    </div>
+    <div id="cal-days-grid" class="cal-days-grid"></div>
+
+    <div class="notif-section">
+      <div class="start-section-header">
+        <span>Notifications</span>
+        <button id="clear-notifs-btn" class="subtle-pill-btn">Clear all</button>
+      </div>
+      <div id="notif-list" class="notif-list"></div>
+    </div>
+  </aside>
+
+  <!-- Desktop / App / File Context Menu -->
+  <div id="context-menu" class="glass-popover context-menu hidden" role="menu"></div>
+
+  <!-- Snap Layouts Hover Flyout (Windows 11 style) -->
+  <div id="snap-flyout" class="glass-popover snap-flyout hidden" role="menu" aria-label="Window Snap Layouts">
+    <button class="snap-layout-btn" data-snap="left" title="Snap Left Half">
+      <span class="snap-box"><i class="s-l50 active"></i><i class="s-r50"></i></span>
+      <small>Left</small>
+    </button>
+    <button class="snap-layout-btn" data-snap="right" title="Snap Right Half">
+      <span class="snap-box"><i class="s-l50"></i><i class="s-r50 active"></i></span>
+      <small>Right</small>
+    </button>
+    <button class="snap-layout-btn" data-snap="full" title="Maximize Full">
+      <span class="snap-box"><i class="s-full active"></i></span>
+      <small>Full</small>
+    </button>
+    <button class="snap-layout-btn" data-snap="tl" title="Top Left Quarter">
+      <span class="snap-box"><i class="s-q active"></i><i class="s-q"></i><i class="s-q"></i><i class="s-q"></i></span>
+      <small>Top-L</small>
+    </button>
+    <button class="snap-layout-btn" data-snap="tr" title="Top Right Quarter">
+      <span class="snap-box"><i class="s-q"></i><i class="s-q active"></i><i class="s-q"></i><i class="s-q"></i></span>
+      <small>Top-R</small>
+    </button>
+    <button class="snap-layout-btn" data-snap="center" title="Center Floating">
+      <span class="snap-box"><i class="s-center active"></i></span>
+      <small>Center</small>
+    </button>
+  </div>
+
+  <!-- Native In-OS Modal Dialog (Rename / New Folder / New File) -->
+  <div id="os-dialog-overlay" class="os-dialog-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="os-dialog-title">
+    <div class="glass-panel os-dialog-card">
+      <div class="os-dialog-header">
+        <span id="os-dialog-icon" class="os-dialog-icon"></span>
+        <div>
+          <h3 id="os-dialog-title">Rename Item</h3>
+          <p id="os-dialog-subtitle">Enter a new name for this item.</p>
+        </div>
+      </div>
+      <div class="os-dialog-input-wrap">
+        <input id="os-dialog-input" type="text" autocomplete="off" spellcheck="false" />
+        <div id="os-dialog-error" class="os-dialog-error hidden"></div>
+      </div>
+      <div class="os-dialog-actions">
+        <button id="os-dialog-cancel" class="tool-btn">Cancel</button>
+        <button id="os-dialog-confirm" class="tool-btn primary">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- Brightness Overlay -->
+  <div id="brightness-filter" class="brightness-filter" aria-hidden="true"></div>
+
+  <!-- ======================================================================
+       BOOT MENU & BOOT SPLASH (OpenCore × Windows Boot Manager Hybrid)
+       ====================================================================== -->
+  <div id="boot-screen" class="boot-screen" role="dialog" aria-label="AuraOS Boot Manager">
+    <div class="boot-ambient" aria-hidden="true"></div>
+
+    <!-- Stage 1: Interactive Boot Picker -->
+    <div id="boot-picker" class="boot-picker">
+      <div class="boot-header">
+        <div class="boot-brand-badge">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+            <rect x="2.5" y="2.5" width="8.5" height="8.5" rx="2.5" fill="#60a5fa"/>
+            <rect x="13" y="2.5" width="8.5" height="8.5" rx="4.25" fill="#38bdf8"/>
+            <rect x="2.5" y="13" width="8.5" height="8.5" rx="4.25" fill="#818cf8"/>
+            <rect x="13" y="13" width="8.5" height="8.5" rx="2.5" fill="#60a5fa"/>
+          </svg>
+        </div>
+        <div>
+          <div class="boot-title">AuraBoot UEFI Manager</div>
+          <div class="boot-sub">Select an operating mode or press Enter to boot</div>
+        </div>
+      </div>
+
+      <div id="boot-options" class="boot-options">
+        <button class="boot-option selected" data-boot-mode="hybrid-dark">
+          <div class="boot-opt-icon app-ic-explorer">
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="none">
+              <rect x="3" y="3" width="8" height="8" rx="2.5" fill="#fff"/>
+              <rect x="13" y="3" width="8" height="8" rx="4" fill="#fff" opacity="0.78"/>
+              <rect x="3" y="13" width="8" height="8" rx="4" fill="#fff" opacity="0.78"/>
+              <rect x="13" y="13" width="8" height="8" rx="2.5" fill="#fff"/>
+            </svg>
+          </div>
+          <div class="boot-opt-label">
+            <strong>AuraOS 1.0</strong>
+            <small>Hybrid Dark · Default</small>
+          </div>
+        </button>
+
+        <button class="boot-option" data-boot-mode="hybrid-light">
+          <div class="boot-opt-icon" style="background:linear-gradient(145deg,#fde68a,#38bdf8);">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#0f172a" stroke-width="2" stroke-linecap="round">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+            </svg>
+          </div>
+          <div class="boot-opt-label">
+            <strong>AuraOS Light</strong>
+            <small>Daylight Mica Mode</small>
+          </div>
+        </button>
+
+        <button class="boot-option" data-boot-mode="uefi">
+          <div class="boot-opt-icon app-ic-terminal">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m5 8 5 4-5 4"/><path d="M12 16h7"/>
+            </svg>
+          </div>
+          <div class="boot-opt-label">
+            <strong>UEFI Firmware</strong>
+            <small>System Specs &amp; Reset</small>
+          </div>
+        </button>
+      </div>
+
+      <!-- Optional UEFI Inspector Panel -->
+      <div id="boot-uefi-panel" class="boot-uefi-panel hidden">
+        <div class="uefi-grid">
+          <div><span>Firmware</span><strong>AuraUEFI v2.6.11</strong></div>
+          <div><span>Architecture</span><strong>WebKit / HTML5 Hybrid</strong></div>
+          <div><span>Storage</span><strong>VFS LocalStorage (Active)</strong></div>
+          <div><span>Default PIN</span><strong>1234</strong></div>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
+          <button id="uefi-reset-vfs" class="tool-btn">Reset VFS Storage</button>
+          <button id="uefi-boot-now" class="tool-btn primary">Save &amp; Boot AuraOS →</button>
+        </div>
+      </div>
+
+      <div class="boot-footer">
+        <span id="boot-hint">Use ← / → and Enter · or click an entry</span>
+        <button id="boot-start-now" class="boot-go-btn">Boot Selected →</button>
+      </div>
+    </div>
+
+    <!-- Stage 2: Animated Boot Splash -->
+    <div id="boot-splash" class="boot-splash hidden">
+      <div class="boot-logo-orb">
+        <svg viewBox="0 0 24 24" width="44" height="44" fill="none">
+          <rect x="2.5" y="2.5" width="8.5" height="8.5" rx="2.5" fill="#fff"/>
+          <rect x="13" y="2.5" width="8.5" height="8.5" rx="4.25" fill="#93c5fd"/>
+          <rect x="2.5" y="13" width="8.5" height="8.5" rx="4.25" fill="#93c5fd"/>
+          <rect x="13" y="13" width="8.5" height="8.5" rx="2.5" fill="#fff"/>
+        </svg>
+      </div>
+      <div class="boot-progress-track">
+        <div id="boot-progress-fill" class="boot-progress-fill"></div>
+      </div>
+      <div id="boot-status-text" class="boot-status-text">Initializing AuraOS Kernel...</div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       LOCK / LOGIN SCREEN (Password: 1234)
+       ====================================================================== -->
+  <div id="lockscreen" class="lockscreen hidden" tabindex="0" role="dialog" aria-label="Lock Screen">
+    <div class="lock-content">
+      <div id="lock-date" class="lock-date">Sunday, November 29</div>
+      <div id="lock-time" class="lock-time">15:54</div>
+
+      <div class="lock-user-card">
+        <div class="lock-avatar">AD</div>
+        <div class="lock-username">Aura Designer</div>
+
+        <form id="lock-form" class="lock-form" autocomplete="off">
+          <div id="lock-input-wrap" class="lock-input-wrap">
+            <input id="lock-password" type="password" inputmode="numeric" maxlength="12" placeholder="Enter PIN (1234)" autocomplete="off" />
+            <button type="submit" class="lock-submit-btn" aria-label="Unlock">→</button>
+          </div>
+          <div id="lock-dots" class="lock-dots" aria-hidden="true">
+            <span></span><span></span><span></span><span></span>
+          </div>
+          <div id="lock-error" class="lock-error">PIN mặc định: 1234</div>
+        </form>
+      </div>
+
+      <div class="lock-bottom-actions">
+        <button id="lock-to-boot" class="lock-mini-btn">⟳ Boot Menu</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- OS Scripts -->
+  <script src="js/vfs.js"></script>
+  <script src="js/wm.js"></script>
+  <script src="js/apps.js"></script>
+  <script src="js/os.js"></script>
+</body>
+</html>
