@@ -389,6 +389,72 @@ console.log(greet('AuraOS'));`
     }
   }
 
+  function moveItem(srcPath, destFolderPath) {
+    const srcNorm = normalizePath(srcPath);
+    const destNorm = normalizePath(destFolderPath);
+    if (srcNorm === '/' || srcNorm === destNorm) return { ok: false, error: 'Invalid destination' };
+    if (destNorm.startsWith(srcNorm + '/')) return { ok: false, error: 'Cannot move a folder inside itself' };
+
+    const { parentPath, name } = splitParent(srcNorm);
+    if (parentPath === destNorm) return { ok: true, path: srcNorm };
+
+    const srcParent = getNode(parentPath);
+    const destFolder = getNode(destNorm);
+    if (!srcParent || !srcParent.children[name]) return { ok: false, error: 'Source item not found' };
+    if (!destFolder || destFolder.type !== 'folder') return { ok: false, error: 'Destination is not a folder' };
+
+    const item = srcParent.children[name];
+    let targetName = name;
+    let i = 1;
+    while (destFolder.children[targetName]) {
+      const dot = name.lastIndexOf('.');
+      if (item.type === 'file' && dot > 0) {
+        targetName = `${name.slice(0, dot)} (${i++})${name.slice(dot)}`;
+      } else {
+        targetName = `${name} (${i++})`;
+      }
+    }
+
+    delete srcParent.children[name];
+    item.name = targetName;
+    item.modified = nowISO();
+    destFolder.children[targetName] = item;
+    destFolder.modified = nowISO();
+    save();
+    return { ok: true, path: normalizePath(destNorm + '/' + targetName), name: targetName };
+  }
+
+  function getStats() {
+    const all = walkAll('/');
+    const files = all.filter(i => i.type === 'file').length;
+    const folders = all.filter(i => i.type === 'folder').length;
+    const trashCount = listDir('/Trash').length;
+    const raw = localStorage.getItem(STORAGE_KEY) || '';
+    const bytes = new Blob([raw]).size;
+    return { files, folders, trashCount, bytes, kb: (bytes / 1024).toFixed(1) };
+  }
+
+  function exportJSON() {
+    return JSON.stringify(root, null, 2);
+  }
+
+  function importJSON(jsonStr) {
+    try {
+      const parsed = JSON.parse(jsonStr);
+      if (!parsed || parsed.type !== 'folder' || typeof parsed.children !== 'object') {
+        return { ok: false, error: 'Invalid AuraOS VFS backup format' };
+      }
+      root = parsed;
+      if (!root.children.Trash) {
+        root.children.Trash = { name: 'Trash', type: 'folder', modified: nowISO(), children: {} };
+      }
+      save();
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: 'Could not parse JSON file' };
+    }
+  }
+
   function walkAll(dirPath = '/', acc = []) {
     const items = listDir(dirPath);
     for (const item of items) {
@@ -421,8 +487,12 @@ console.log(greet('AuraOS'));`
     writeFile,
     updateFileContent,
     renameItem,
+    moveItem,
     deleteItem,
     emptyTrash,
+    getStats,
+    exportJSON,
+    importJSON,
     walkAll,
     resetFS,
     subscribe

@@ -189,22 +189,37 @@
   };
 
   /* ------------------------------------------------------------------------
-     1. EXPLORER / FINDER
+     1. EXPLORER / FINDER (Multi-Tab, Windows Tree View, Marquee & Drag-Drop)
      ------------------------------------------------------------------------ */
   function mountExplorer(win, params = {}) {
-    let currentPath = VFS.normalizePath(params.path || '/Desktop');
-    if (!VFS.getNode(currentPath)) currentPath = '/';
-    const history = [currentPath];
-    let histIdx = 0;
+    let tabCounter = 1;
+    function makeTab(startPath) {
+      let norm = VFS.normalizePath(startPath || '/Desktop');
+      if (!VFS.getNode(norm)) norm = '/';
+      return {
+        id: 'tab-' + (tabCounter++),
+        path: norm,
+        history: [norm],
+        histIdx: 0,
+        searchQuery: '',
+        selectedPaths: new Set()
+      };
+    }
+
+    const tabs = [makeTab(params.path || '/Desktop')];
+    let activeTabId = tabs[0].id;
     let viewMode = 'grid';
-    let searchQuery = '';
-    let selectedPath = null;
+    const expandedFolders = new Set(['/', '/Documents']);
+    let draggedPaths = [];
+
+    const activeTab = () => tabs.find(t => t.id === activeTabId) || tabs[0];
 
     win.body.innerHTML = `
+      <div class="exp-tabbar" id="exp-tabbar"></div>
       <div class="app-split">
-        <aside class="app-sidebar">
+        <aside class="app-sidebar" style="width:214px;">
           <div>
-            <div class="sidebar-group-title">FAVORITES</div>
+            <div class="sidebar-group-title">QUICK ACCESS</div>
             <button class="sidebar-btn" data-nav="/Desktop">🖥️ Desktop</button>
             <button class="sidebar-btn" data-nav="/Documents">📄 Documents</button>
             <button class="sidebar-btn" data-nav="/Downloads">⬇️ Downloads</button>
@@ -212,9 +227,8 @@
             <button class="sidebar-btn" data-nav="/Trash">🗑️ Trash</button>
           </div>
           <div>
-            <div class="sidebar-group-title">LOCATIONS &amp; DRIVES</div>
-            <button class="sidebar-btn" data-nav="/">💿 Aura HD (C:)</button>
-            <button class="sidebar-btn" data-nav="/Documents/Projects">📁 Projects</button>
+            <div class="sidebar-group-title">THIS PC · NAVIGATION TREE</div>
+            <div class="tree-list" id="exp-tree"></div>
           </div>
         </aside>
         <section class="app-main">
@@ -240,6 +254,8 @@
       </div>
     `;
 
+    const elTabbar = win.body.querySelector('#exp-tabbar');
+    const elTree = win.body.querySelector('#exp-tree');
     const elFiles = win.body.querySelector('#exp-files');
     const elCrumbs = win.body.querySelector('#exp-crumbs');
     const elCount = win.body.querySelector('#exp-count');
@@ -251,15 +267,28 @@
     const btnDel = win.body.querySelector('#exp-action-del');
     const inputSearch = win.body.querySelector('#exp-search');
 
+    function folderLabel(p) {
+      return p === '/' ? 'Aura HD (C:)' : p.split('/').pop();
+    }
+
     function navigate(path, push = true) {
+      const tab = activeTab();
       const norm = VFS.normalizePath(path);
       if (!VFS.getNode(norm)) return;
-      currentPath = norm;
-      selectedPath = null;
+      tab.path = norm;
+      tab.selectedPaths.clear();
       if (push) {
-        history.splice(histIdx + 1);
-        history.push(norm);
-        histIdx = history.length - 1;
+        tab.history.splice(tab.histIdx + 1);
+        tab.history.push(norm);
+        tab.histIdx = tab.history.length - 1;
+      }
+      // Auto-expand ancestor folders in the Navigation Tree
+      const parts = norm === '/' ? [] : norm.slice(1).split('/');
+      let acc = '';
+      expandedFolders.add('/');
+      for (let i = 0; i < parts.length - 1; i++) {
+        acc += '/' + parts[i];
+        expandedFolders.add(acc);
       }
       render();
     }
@@ -276,16 +305,141 @@
       }
     }
 
+    function movePathsTo(paths, destFolderPath) {
+      const list = paths.filter(Boolean);
+      if (!list.length) return;
+      let moved = 0;
+      const toTrash = destFolderPath === '/Trash';
+      list.forEach(p => {
+        if (p === destFolderPath) return;
+        const res = toTrash ? VFS.deleteItem(p, false) : VFS.moveItem(p, destFolderPath);
+        if (res && res.ok) moved++;
+      });
+      if (moved > 0) {
+        activeTab().selectedPaths.clear();
+        global.AuraOS.toast(
+          toTrash ? 'Moved to Trash' : 'Files Moved',
+          `Moved ${moved} item${moved > 1 ? 's' : ''} → ${folderLabel(destFolderPath)}`
+        );
+      }
+    }
+
+    function bindDropTarget(targetEl, destPath) {
+      targetEl.addEventListener('dragover', e => {
+        if (!draggedPaths.length || draggedPaths.includes(destPath)) return;
+        e.preventDefault();
+        targetEl.classList.add('drop-target');
+      });
+      targetEl.addEventListener('dragleave', () => {
+        targetEl.classList.remove('drop-target');
+      });
+      targetEl.addEventListener('drop', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        targetEl.classList.remove('drop-target');
+        const paths = draggedPaths.length ? [...draggedPaths] : [];
+        draggedPaths = [];
+        movePathsTo(paths, destPath);
+      });
+    }
+
+    function renderTabs() {
+      elTabbar.innerHTML = tabs.map(t => `
+        <div class="exp-tab ${t.id === activeTabId ? 'active' : ''}" data-tab-id="${t.id}">
+          <span style="font-size:12px;">${t.path === '/Trash' ? '🗑️' : '📁'}</span>
+          <span class="exp-tab-label">${escHtml(folderLabel(t.path))}</span>
+          ${tabs.length > 1 ? `<button class="exp-tab-close" data-close-tab="${t.id}" title="Close Tab">×</button>` : ''}
+        </div>
+      `).join('') + `<button class="exp-tab-add" id="exp-tab-add" title="New Tab">+</button>`;
+
+      elTabbar.querySelectorAll('.exp-tab').forEach(el => {
+        el.addEventListener('click', e => {
+          if (e.target.closest('.exp-tab-close')) return;
+          activeTabId = el.dataset.tabId;
+          inputSearch.value = activeTab().searchQuery;
+          render();
+        });
+      });
+      elTabbar.querySelectorAll('[data-close-tab]').forEach(btn => {
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          const cid = btn.dataset.closeTab;
+          const idx = tabs.findIndex(t => t.id === cid);
+          if (idx >= 0 && tabs.length > 1) {
+            tabs.splice(idx, 1);
+            if (activeTabId === cid) activeTabId = tabs[Math.max(0, idx - 1)].id;
+            inputSearch.value = activeTab().searchQuery;
+            render();
+          }
+        });
+      });
+      elTabbar.querySelector('#exp-tab-add').addEventListener('click', () => {
+        const nt = makeTab('/Desktop');
+        tabs.push(nt);
+        activeTabId = nt.id;
+        inputSearch.value = '';
+        render();
+      });
+    }
+
+    function renderTree() {
+      const curPath = activeTab().path;
+      const rows = [];
+
+      function buildBranch(dirPath, depth) {
+        const children = VFS.listDir(dirPath).filter(c => c.type === 'folder');
+        const hasSubs = children.length > 0;
+        const expanded = expandedFolders.has(dirPath);
+        const icon = dirPath === '/' ? '💿' : dirPath === '/Trash' ? '🗑️' : expanded && hasSubs ? '📂' : '📁';
+        rows.push(`
+          <div class="tree-row ${curPath === dirPath ? 'active' : ''}" data-tree-path="${escHtml(dirPath)}" style="padding-left:${6 + depth * 14}px;">
+            <span class="tree-caret ${hasSubs ? '' : 'empty'}" data-toggle-tree="${escHtml(dirPath)}">${expanded ? '▾' : '▸'}</span>
+            <span>${icon}</span>
+            <span class="tree-label">${escHtml(folderLabel(dirPath))}</span>
+          </div>
+        `);
+        if (expanded && hasSubs) {
+          children.forEach(sub => buildBranch(sub.path, depth + 1));
+        }
+      }
+
+      buildBranch('/', 0);
+      elTree.innerHTML = rows.join('');
+
+      elTree.querySelectorAll('[data-toggle-tree]').forEach(caret => {
+        caret.addEventListener('click', e => {
+          e.stopPropagation();
+          const p = caret.dataset.toggleTree;
+          if (expandedFolders.has(p)) expandedFolders.delete(p);
+          else expandedFolders.add(p);
+          renderTree();
+        });
+      });
+
+      elTree.querySelectorAll('[data-tree-path]').forEach(row => {
+        const p = row.dataset.treePath;
+        row.addEventListener('click', () => navigate(p));
+        bindDropTarget(row, p);
+      });
+    }
+
     function render() {
-      win.setTitle(`Explorer — ${currentPath === '/' ? 'Aura HD (C:)' : currentPath.split('/').pop()}`);
+      const tab = activeTab();
+      const currentPath = tab.path;
+      const selectedPaths = tab.selectedPaths;
+
+      win.setTitle(`Explorer — ${folderLabel(currentPath)}`);
+      renderTabs();
+      renderTree();
+
       win.body.querySelectorAll('.sidebar-btn').forEach(b => {
         b.classList.toggle('active', b.dataset.nav === currentPath);
       });
-      btnBack.disabled = histIdx <= 0;
-      btnFwd.disabled = histIdx >= history.length - 1;
+      btnBack.disabled = tab.histIdx <= 0;
+      btnFwd.disabled = tab.histIdx >= tab.history.length - 1;
       btnUp.disabled = currentPath === '/';
       btnView.textContent = viewMode === 'grid' ? '☰ List' : '⊞ Grid';
-      btnDel.textContent = currentPath === '/Trash' && !selectedPath ? 'Empty Trash' : 'Delete';
+      btnDel.textContent = currentPath === '/Trash' && selectedPaths.size === 0 ? 'Empty Trash' : 'Delete';
 
       // Breadcrumbs
       const parts = currentPath === '/' ? [] : currentPath.slice(1).split('/');
@@ -302,12 +456,18 @@
 
       // Items
       let items = VFS.listDir(currentPath);
-      if (searchQuery.trim()) {
-        const q = searchQuery.trim().toLowerCase();
+      if (tab.searchQuery.trim()) {
+        const q = tab.searchQuery.trim().toLowerCase();
         items = items.filter(i => i.name.toLowerCase().includes(q));
       }
 
-      elCount.textContent = `${items.length} item${items.length === 1 ? '' : 's'}${selectedPath ? ' · 1 selected' : ''}`;
+      // Prune stale selections
+      const existingSet = new Set(items.map(i => i.path));
+      for (const sp of Array.from(selectedPaths)) {
+        if (!existingSet.has(sp)) selectedPaths.delete(sp);
+      }
+
+      elCount.textContent = `${items.length} item${items.length === 1 ? '' : 's'}${selectedPaths.size ? ` · ${selectedPaths.size} selected` : ''}`;
       elPathLabel.textContent = currentPath;
 
       if (items.length === 0) {
@@ -317,14 +477,14 @@
 
       if (viewMode === 'grid') {
         elFiles.innerHTML = `<div class="exp-grid">${items.map(item => `
-          <div class="exp-item ${selectedPath === item.path ? 'selected' : ''}" data-path="${escHtml(item.path)}">
+          <div class="exp-item ${selectedPaths.has(item.path) ? 'selected' : ''}" draggable="true" data-path="${escHtml(item.path)}" ${item.type === 'folder' ? `data-drop-folder="${escHtml(item.path)}"` : ''}>
             ${fileIconSvg(item, 42)}
             <div class="exp-item-name">${escHtml(item.name)}</div>
           </div>
         `).join('')}</div>`;
       } else {
         elFiles.innerHTML = `<div class="exp-list">${items.map(item => `
-          <div class="exp-list-row ${selectedPath === item.path ? 'selected' : ''}" data-path="${escHtml(item.path)}">
+          <div class="exp-list-row ${selectedPaths.has(item.path) ? 'selected' : ''}" draggable="true" data-path="${escHtml(item.path)}" ${item.type === 'folder' ? `data-drop-folder="${escHtml(item.path)}"` : ''}>
             <div class="exp-list-name">${fileIconSvg(item, 20)}<span>${escHtml(item.name)}</span></div>
             <span style="color:var(--text-muted);">${item.type === 'folder' ? 'Folder' : (item.ext || 'file').toUpperCase()}</span>
             <span style="color:var(--text-muted);text-align:right;">${formatDateShort(item.modified)}</span>
@@ -335,67 +495,183 @@
       elFiles.querySelectorAll('[data-path]').forEach(nodeEl => {
         const p = nodeEl.dataset.path;
         const item = items.find(i => i.path === p);
+
         nodeEl.addEventListener('click', e => {
           e.stopPropagation();
-          selectedPath = p;
+          if (e.ctrlKey || e.metaKey) {
+            if (selectedPaths.has(p)) selectedPaths.delete(p);
+            else selectedPaths.add(p);
+          } else {
+            selectedPaths.clear();
+            selectedPaths.add(p);
+          }
           render();
         });
+
         nodeEl.addEventListener('dblclick', e => {
           e.stopPropagation();
           if (item) openItem(item);
         });
+
+        // Drag-and-Drop Files inside Explorer
+        nodeEl.addEventListener('dragstart', e => {
+          if (!selectedPaths.has(p)) {
+            selectedPaths.clear();
+            selectedPaths.add(p);
+          }
+          draggedPaths = Array.from(selectedPaths);
+          nodeEl.classList.add('dragging-file');
+          if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', JSON.stringify(draggedPaths));
+          }
+        });
+        nodeEl.addEventListener('dragend', () => {
+          draggedPaths = [];
+          nodeEl.classList.remove('dragging-file');
+          win.body.querySelectorAll('.drop-target').forEach(x => x.classList.remove('drop-target'));
+        });
+
+        if (item && item.type === 'folder') {
+          bindDropTarget(nodeEl, item.path);
+        }
+
         nodeEl.addEventListener('contextmenu', e => {
           e.preventDefault();
           e.stopPropagation();
-          selectedPath = p;
-          render();
-          global.AuraOS.showContextMenu(e.clientX, e.clientY, [
-            { label: 'Open', action: () => openItem(item) },
-            {
-              label: 'Rename...',
-              kbd: 'F2',
-              action: () => {
-                global.AuraOS.showInputDialog({
-                  title: 'Rename Item',
-                  subtitle: `Current: ${item.name}`,
-                  initialValue: item.name,
-                  confirmLabel: 'Rename',
-                  selectStem: item.type === 'file',
-                  onConfirm: next => {
-                    if (next === item.name) return { ok: true };
-                    const res = VFS.renameItem(p, next);
-                    if (res.ok) global.AuraOS.toast('Renamed', `${item.name} → ${next}`);
-                    return res;
+          if (!selectedPaths.has(p)) {
+            selectedPaths.clear();
+            selectedPaths.add(p);
+            render();
+          }
+          const multiCount = selectedPaths.size;
+          const menuItems = [];
+          if (multiCount === 1) {
+            menuItems.push(
+              { label: 'Open', action: () => openItem(item) },
+              {
+                label: 'Open in New Tab',
+                action: () => {
+                  if (item.type === 'folder') {
+                    const nt = makeTab(item.path);
+                    tabs.push(nt);
+                    activeTabId = nt.id;
+                    inputSearch.value = '';
+                    render();
+                  } else {
+                    openItem(item);
                   }
-                });
-              }
-            },
-            { sep: true },
-            {
-              label: currentPath === '/Trash' ? 'Delete Permanently' : 'Move to Trash',
-              danger: true,
-              action: () => {
-                VFS.deleteItem(p, currentPath === '/Trash');
-                selectedPath = null;
-              }
+                }
+              },
+              {
+                label: 'Rename...',
+                kbd: 'F2',
+                action: () => {
+                  global.AuraOS.showInputDialog({
+                    title: 'Rename Item',
+                    subtitle: `Current: ${item.name}`,
+                    initialValue: item.name,
+                    confirmLabel: 'Rename',
+                    selectStem: item.type === 'file',
+                    onConfirm: next => {
+                      if (next === item.name) return { ok: true };
+                      const res = VFS.renameItem(p, next);
+                      if (res.ok) global.AuraOS.toast('Renamed', `${item.name} → ${next}`);
+                      return res;
+                    }
+                  });
+                }
+              },
+              { sep: true }
+            );
+          }
+          menuItems.push({
+            label: currentPath === '/Trash'
+              ? `Delete Permanently${multiCount > 1 ? ` (${multiCount})` : ''}`
+              : `Move to Trash${multiCount > 1 ? ` (${multiCount})` : ''}`,
+            danger: true,
+            action: () => {
+              Array.from(selectedPaths).forEach(sp => VFS.deleteItem(sp, currentPath === '/Trash'));
+              selectedPaths.clear();
             }
-          ]);
+          });
+          global.AuraOS.showContextMenu(e.clientX, e.clientY, menuItems);
         });
       });
     }
 
-    // Bind events
-    win.body.querySelectorAll('.sidebar-btn').forEach(b => {
-      b.addEventListener('click', () => navigate(b.dataset.nav));
+    // Marquee Selection inside Explorer file pane
+    elFiles.addEventListener('mousedown', e => {
+      if (e.button !== 0 || e.target.closest('[data-path]')) return;
+      const tab = activeTab();
+      if (!e.ctrlKey && !e.metaKey) {
+        tab.selectedPaths.clear();
+        elFiles.querySelectorAll('.selected').forEach(x => x.classList.remove('selected'));
+        elCount.textContent = `${VFS.listDir(tab.path).length} items`;
+      }
+
+      const containerRect = elFiles.getBoundingClientRect();
+      const sx = e.clientX - containerRect.left + elFiles.scrollLeft;
+      const sy = e.clientY - containerRect.top + elFiles.scrollTop;
+      const box = document.createElement('div');
+      box.className = 'exp-marquee';
+      let active = false;
+
+      function onMove(ev) {
+        const cx = ev.clientX - containerRect.left + elFiles.scrollLeft;
+        const cy = ev.clientY - containerRect.top + elFiles.scrollTop;
+        const x = Math.min(sx, cx);
+        const y = Math.min(sy, cy);
+        const w = Math.abs(cx - sx);
+        const h = Math.abs(cy - sy);
+        if (!active && (w > 5 || h > 5)) {
+          active = true;
+          elFiles.appendChild(box);
+        }
+        if (!active) return;
+        box.style.left = x + 'px';
+        box.style.top = y + 'px';
+        box.style.width = w + 'px';
+        box.style.height = h + 'px';
+
+        const br = box.getBoundingClientRect();
+        tab.selectedPaths.clear();
+        elFiles.querySelectorAll('[data-path]').forEach(itemEl => {
+          const r = itemEl.getBoundingClientRect();
+          const hit = !(r.right < br.left || r.left > br.right || r.bottom < br.top || r.top > br.bottom);
+          itemEl.classList.toggle('selected', hit);
+          if (hit) tab.selectedPaths.add(itemEl.dataset.path);
+        });
+        const total = elFiles.querySelectorAll('[data-path]').length;
+        elCount.textContent = `${total} item${total === 1 ? '' : 's'}${tab.selectedPaths.size ? ` · ${tab.selectedPaths.size} selected` : ''}`;
+      }
+
+      function onUp() {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        if (box.parentNode) box.remove();
+      }
+
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
     });
+
+    // Bind Quick Access Sidebar + Drop Targets
+    win.body.querySelectorAll('.sidebar-btn[data-nav]').forEach(b => {
+      b.addEventListener('click', () => navigate(b.dataset.nav));
+      bindDropTarget(b, b.dataset.nav);
+    });
+
     btnBack.addEventListener('click', () => {
-      if (histIdx > 0) { histIdx--; navigate(history[histIdx], false); }
+      const tab = activeTab();
+      if (tab.histIdx > 0) { tab.histIdx--; navigate(tab.history[tab.histIdx], false); }
     });
     btnFwd.addEventListener('click', () => {
-      if (histIdx < history.length - 1) { histIdx++; navigate(history[histIdx], false); }
+      const tab = activeTab();
+      if (tab.histIdx < tab.history.length - 1) { tab.histIdx++; navigate(tab.history[tab.histIdx], false); }
     });
     btnUp.addEventListener('click', () => {
-      const { parentPath } = VFS.splitParent(currentPath);
+      const { parentPath } = VFS.splitParent(activeTab().path);
       if (parentPath) navigate(parentPath);
     });
     btnView.addEventListener('click', () => {
@@ -403,52 +679,56 @@
       render();
     });
     inputSearch.addEventListener('input', e => {
-      searchQuery = e.target.value;
+      activeTab().searchQuery = e.target.value;
       render();
     });
     win.body.querySelector('#exp-new-folder').addEventListener('click', () => {
+      const cur = activeTab().path;
       global.AuraOS.showInputDialog({
         title: 'New Folder',
-        subtitle: `Create inside ${currentPath}`,
+        subtitle: `Create inside ${cur}`,
         initialValue: 'New Folder',
         confirmLabel: 'Create',
         onConfirm: name => {
-          const res = VFS.createFolder(currentPath, name);
+          const res = VFS.createFolder(cur, name);
           if (res.ok) global.AuraOS.toast('Folder Created', `Created "${name}"`);
           return res;
         }
       });
     });
     win.body.querySelector('#exp-new-file').addEventListener('click', () => {
+      const cur = activeTab().path;
       global.AuraOS.showInputDialog({
         title: 'New File',
-        subtitle: `Create inside ${currentPath}`,
+        subtitle: `Create inside ${cur}`,
         initialValue: 'Untitled.txt',
         confirmLabel: 'Create',
         selectStem: true,
         onConfirm: name => {
-          const res = VFS.writeFile(currentPath, name, '');
+          const res = VFS.writeFile(cur, name, '');
           if (res.ok) global.AuraOS.toast('File Created', `Created "${name}"`);
           return res;
         }
       });
     });
     btnDel.addEventListener('click', () => {
-      if (selectedPath) {
-        VFS.deleteItem(selectedPath, currentPath === '/Trash');
-        selectedPath = null;
-      } else if (currentPath === '/Trash') {
+      const tab = activeTab();
+      if (tab.selectedPaths.size > 0) {
+        const count = tab.selectedPaths.size;
+        Array.from(tab.selectedPaths).forEach(sp => VFS.deleteItem(sp, tab.path === '/Trash'));
+        tab.selectedPaths.clear();
+        global.AuraOS.toast('Deleted', `Removed ${count} item${count > 1 ? 's' : ''}.`);
+      } else if (tab.path === '/Trash') {
         VFS.emptyTrash();
         global.AuraOS.toast('Trash Emptied', 'All items in Trash were permanently removed.');
       }
     });
-    elFiles.addEventListener('click', () => {
-      if (selectedPath) { selectedPath = null; render(); }
-    });
     win.el.addEventListener('keydown', e => {
-      if (e.key === 'F2' && selectedPath) {
+      const tab = activeTab();
+      if (e.key === 'F2' && tab.selectedPaths.size === 1) {
         e.preventDefault();
-        const node = VFS.getNode(selectedPath);
+        const sel = Array.from(tab.selectedPaths)[0];
+        const node = VFS.getNode(sel);
         if (!node) return;
         global.AuraOS.showInputDialog({
           title: 'Rename Item',
@@ -458,9 +738,10 @@
           selectStem: node.type === 'file',
           onConfirm: next => {
             if (next === node.name) return { ok: true };
-            const res = VFS.renameItem(selectedPath, next);
+            const res = VFS.renameItem(sel, next);
             if (res.ok) {
-              selectedPath = res.path;
+              tab.selectedPaths.clear();
+              tab.selectedPaths.add(res.path);
               global.AuraOS.toast('Renamed', `${node.name} → ${next}`);
             }
             return res;
@@ -605,8 +886,115 @@
   }
 
   /* ------------------------------------------------------------------------
-     3. TERMINAL (Zsh × PowerShell Hybrid)
+     3. TERMINAL (Zsh × PowerShell Hybrid + `exp -m / -t` File Exporter)
      ------------------------------------------------------------------------ */
+  function triggerFileExport(node) {
+    const a = document.createElement('a');
+    a.download = node.name || 'export.txt';
+    let bytes = 0;
+    if (node.imageUrl) {
+      a.href = node.imageUrl;
+      bytes = node.imageUrl.length;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } else {
+      const content = node.content || '';
+      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+      bytes = blob.size;
+      const url = URL.createObjectURL(blob);
+      a.href = url;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    return bytes;
+  }
+
+  function openExportModal(preselectPath, onExported) {
+    const existing = document.getElementById('aura-export-modal');
+    if (existing) existing.remove();
+
+    const allFiles = VFS.walkAll('/').filter(i => i.type === 'file');
+    let selectedPath = preselectPath && allFiles.some(f => f.path === preselectPath)
+      ? preselectPath
+      : (allFiles[0]?.path || null);
+    let query = '';
+
+    const overlay = document.createElement('div');
+    overlay.id = 'aura-export-modal';
+    overlay.className = 'os-dialog-overlay';
+    overlay.innerHTML = `
+      <div class="glass-panel os-dialog-card" style="width:min(460px,calc(100vw - 28px));">
+        <div class="os-dialog-header">
+          <span class="os-dialog-icon">📤</span>
+          <div>
+            <h3>Export File to Computer</h3>
+            <p>Select a file from AuraOS Virtual File System to download locally.</p>
+          </div>
+        </div>
+        <div class="os-dialog-input-wrap" style="margin-bottom:8px;">
+          <input id="exp-modal-filter" type="text" placeholder="Filter files by name or path..." autocomplete="off" />
+        </div>
+        <div id="exp-modal-list" class="exp-modal-list"></div>
+        <div class="os-dialog-actions">
+          <button id="exp-modal-cancel" class="tool-btn">Cancel</button>
+          <button id="exp-modal-go" class="tool-btn primary">Export to PC</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+
+    const listEl = overlay.querySelector('#exp-modal-list');
+    const filterEl = overlay.querySelector('#exp-modal-filter');
+    const btnGo = overlay.querySelector('#exp-modal-go');
+
+    function renderList() {
+      const q = query.trim().toLowerCase();
+      const filtered = allFiles.filter(f => !q || f.name.toLowerCase().includes(q) || f.path.toLowerCase().includes(q));
+      if (!filtered.length) {
+        listEl.innerHTML = `<div style="text-align:center;padding:24px;color:var(--text-muted);">No matching files</div>`;
+        btnGo.disabled = true;
+        return;
+      }
+      if (!filtered.some(f => f.path === selectedPath)) selectedPath = filtered[0].path;
+      btnGo.disabled = !selectedPath;
+      listEl.innerHTML = filtered.map(f => `
+        <button class="exp-modal-row ${f.path === selectedPath ? 'active' : ''}" data-ep="${escHtml(f.path)}">
+          ${fileIconSvg(f, 24)}
+          <span class="exp-modal-row-meta">
+            <strong>${escHtml(f.name)}</strong>
+            <small>${escHtml(f.path)}</small>
+          </span>
+          <small style="color:var(--text-muted);">${(f.ext || 'file').toUpperCase()}</small>
+        </button>
+      `).join('');
+      listEl.querySelectorAll('[data-ep]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          selectedPath = btn.dataset.ep;
+          renderList();
+        });
+      });
+    }
+
+    function close() { overlay.remove(); }
+    filterEl.addEventListener('input', e => { query = e.target.value; renderList(); });
+    overlay.querySelector('#exp-modal-cancel').addEventListener('click', close);
+    overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
+    btnGo.addEventListener('click', () => {
+      if (!selectedPath) return;
+      const node = VFS.getNode(selectedPath);
+      if (!node || node.type !== 'file') return;
+      const bytes = triggerFileExport(node);
+      global.AuraOS.toast('Exported File', `Downloaded "${node.name}" (${bytes} B)`);
+      if (typeof onExported === 'function') onExported(node, selectedPath, bytes);
+      close();
+    });
+    renderList();
+    setTimeout(() => filterEl.focus(), 30);
+  }
+
   function mountTerminal(win) {
     let cwd = '/Desktop';
     const cmdHistory = [];
@@ -670,7 +1058,9 @@
   cat <file>          Print file content
   rm <name>           Move item to Trash
   echo <text>         Print text
-  open <app>          Launch app (explorer, notes, studio, clock, calculator, settings, photos, browser)
+  exp -m [file]       Open Export File menu (download VFS file to PC)
+  exp -t <file>       Export file directly from Terminal (also supports -tui)
+  open <app>          Launch app (explorer, notes, code, studio, music, monitor, browser, etc.)
   theme <dark|light>  Switch OS theme
   calc <expr>         Evaluate math expression
   neofetch            Show AuraOS system info
@@ -738,6 +1128,38 @@
         case 'echo':
           print(args.join(' '));
           break;
+        case 'exp': {
+          const flag = (args[0] || '').toLowerCase();
+          const targetArg = args.slice(1).join(' ').trim();
+          if (flag === '-m') {
+            const resolved = targetArg ? resolveTarget(targetArg) : null;
+            print(resolved ? `Opening Export Menu for ${resolved}...` : 'Opening Export Menu...', 'accent');
+            openExportModal(resolved, (node, p, bytes) => {
+              print(`✓ Exported "${node.name}" (${bytes} B) from ${p}`, 'ok');
+            });
+          } else if (flag === '-t' || flag === '-tui') {
+            if (!targetArg) {
+              print('Usage: exp -t <file_path>  (or exp -tui <file_path>)', 'err');
+              const filesHere = VFS.listDir(cwd).filter(i => i.type === 'file');
+              if (filesHere.length) {
+                print('Files in ' + cwd + ': ' + filesHere.map(f => `"${f.name}"`).join(', '));
+              }
+              break;
+            }
+            const resolved = resolveTarget(targetArg);
+            const node = VFS.getNode(resolved);
+            if (!node || node.type !== 'file') {
+              print(`exp: file not found: ${resolved}`, 'err');
+              break;
+            }
+            const bytes = triggerFileExport(node);
+            print(`✓ Exported "${node.name}" (${bytes} B) from ${resolved} to your computer.`, 'ok');
+            global.AuraOS.toast('Terminal Export', `Downloaded "${node.name}"`);
+          } else {
+            print('Usage:\n  exp -m [file_path]   Open Export Menu dialog\n  exp -t <file_path>   Export directly in Terminal (-tui also supported)', 'err');
+          }
+          break;
+        }
         case 'theme':
           if (args[0] === 'dark' || args[0] === 'light') {
             global.AuraOS.setTheme(args[0]);
@@ -943,22 +1365,24 @@
   }
 
   /* ------------------------------------------------------------------------
-     5. CALCULATOR
+     5. CALCULATOR (Samsung OneUI Animations, Ripple, Live Preview & Keyboard)
      ------------------------------------------------------------------------ */
   function mountCalculator(win) {
     let current = '0';
     let expr = '';
+    let activeOp = null;
     let resetNext = false;
 
     win.body.innerHTML = `
-      <div class="calc-wrap">
+      <div class="calc-wrap oneui">
         <div class="calc-display">
           <div class="calc-expr" id="calc-expr"></div>
           <div class="calc-val" id="calc-val">0</div>
+          <div class="calc-preview" id="calc-preview"></div>
         </div>
         <div class="calc-grid">
-          <button class="calc-btn fn" data-k="C">AC</button>
-          <button class="calc-btn fn" data-k="±">±</button>
+          <button class="calc-btn fn" data-k="C" style="color:#fb7185;">C</button>
+          <button class="calc-btn fn" data-k="BS" title="Backspace">⌫</button>
           <button class="calc-btn fn" data-k="%">%</button>
           <button class="calc-btn op" data-k="/">÷</button>
           <button class="calc-btn" data-k="7">7</button>
@@ -973,7 +1397,8 @@
           <button class="calc-btn" data-k="2">2</button>
           <button class="calc-btn" data-k="3">3</button>
           <button class="calc-btn op" data-k="+">+</button>
-          <button class="calc-btn span-2" data-k="0">0</button>
+          <button class="calc-btn fn" data-k="±">±</button>
+          <button class="calc-btn" data-k="0">0</button>
           <button class="calc-btn" data-k=".">.</button>
           <button class="calc-btn eq" data-k="=">=</button>
         </div>
@@ -982,34 +1407,84 @@
 
     const exprEl = win.body.querySelector('#calc-expr');
     const valEl = win.body.querySelector('#calc-val');
+    const previewEl = win.body.querySelector('#calc-preview');
 
-    function render() {
-      exprEl.textContent = expr;
+    function spawnRipple(btn, clientX, clientY) {
+      const r = btn.getBoundingClientRect();
+      const size = Math.max(r.width, r.height);
+      const rip = document.createElement('span');
+      rip.className = 'oneui-ripple';
+      rip.style.width = size + 'px';
+      rip.style.height = size + 'px';
+      rip.style.left = ((clientX ?? (r.left + r.width / 2)) - r.left - size / 2) + 'px';
+      rip.style.top = ((clientY ?? (r.top + r.height / 2)) - r.top - size / 2) + 'px';
+      btn.appendChild(rip);
+      setTimeout(() => rip.remove(), 440);
+    }
+
+    function prettyExpr(raw) {
+      return raw.replace(/\*/g, '×').replace(/\//g, '÷').replace(/-/g, '−');
+    }
+
+    function computePreview() {
+      if (!expr || expr.endsWith('=') || resetNext) return '';
+      try {
+        const res = Function('"use strict"; return (' + expr + ' ' + current + ')')();
+        return Number.isFinite(res) ? '= ' + Number(res.toFixed(8)) : '';
+      } catch { return ''; }
+    }
+
+    function render(isFinalResult = false) {
+      exprEl.textContent = prettyExpr(expr);
       valEl.textContent = current;
+      previewEl.textContent = computePreview();
+
+      win.body.querySelectorAll('.calc-btn.op').forEach(b => {
+        b.classList.toggle('op-active', b.dataset.k === activeOp && resetNext);
+      });
+
+      if (isFinalResult) {
+        exprEl.classList.remove('slide-up');
+        valEl.classList.remove('result-pop');
+        void valEl.offsetWidth;
+        exprEl.classList.add('slide-up');
+        valEl.classList.add('result-pop');
+      } else {
+        valEl.classList.remove('result-pop');
+      }
     }
 
     function press(k) {
       if (k === 'C') {
-        current = '0'; expr = ''; resetNext = false;
+        current = '0'; expr = ''; activeOp = null; resetNext = false;
+      } else if (k === 'BS') {
+        if (resetNext || current === 'Error') { current = '0'; resetNext = false; }
+        else current = current.length > 1 ? current.slice(0, -1) : '0';
       } else if (k === '±') {
         if (current !== '0') current = current.startsWith('-') ? current.slice(1) : '-' + current;
       } else if (k === '%') {
-        current = String(parseFloat(current) / 100);
+        current = String(Number((parseFloat(current) / 100).toFixed(10)));
       } else if (['+', '-', '*', '/'].includes(k)) {
-        expr = (expr && !resetNext ? expr + ' ' + current : current) + ' ' + k;
+        if (expr.endsWith('=')) expr = current + ' ' + k;
+        else expr = (expr && !resetNext ? expr + ' ' + current : current) + ' ' + k;
+        activeOp = k;
         resetNext = true;
       } else if (k === '=') {
-        if (!expr) return;
+        if (!expr || expr.endsWith('=')) return;
         const full = expr + ' ' + current;
         try {
           const res = Function('"use strict"; return (' + full + ')')();
           expr = full + ' =';
           current = Number.isFinite(res) ? String(Number(res.toFixed(10))) : 'Error';
+          activeOp = null;
           resetNext = true;
+          render(true);
+          return;
         } catch {
-          current = 'Error'; resetNext = true;
+          current = 'Error'; activeOp = null; resetNext = true;
         }
       } else {
+        if (expr.endsWith('=')) expr = '';
         if (resetNext || current === '0' || current === 'Error') {
           current = k === '.' ? '0.' : k;
           resetNext = false;
@@ -1018,12 +1493,30 @@
           current += k;
         }
       }
-      render();
+      render(false);
     }
 
     win.body.querySelectorAll('.calc-btn').forEach(btn => {
-      btn.addEventListener('click', () => press(btn.dataset.k));
+      btn.addEventListener('click', e => {
+        spawnRipple(btn, e.clientX, e.clientY);
+        press(btn.dataset.k);
+      });
     });
+
+    function onCalcKey(e) {
+      if (WM.getActiveWindow()?.id !== win.id) return;
+      const map = { Enter: '=', Backspace: 'BS', Escape: 'C' };
+      const k = map[e.key] || e.key;
+      if (/^[0-9.+\-*/%=]$/.test(k) || k === 'BS' || k === 'C') {
+        e.preventDefault();
+        const btn = win.body.querySelector(`.calc-btn[data-k="${CSS.escape(k)}"]`);
+        if (btn) spawnRipple(btn);
+        press(k);
+      }
+    }
+    document.addEventListener('keydown', onCalcKey);
+    win.onClose = () => document.removeEventListener('keydown', onCalcKey);
+    render(false);
   }
 
   /* ------------------------------------------------------------------------
@@ -1188,36 +1681,85 @@
   }
 
   /* ------------------------------------------------------------------------
-     7. PHOTOS GALLERY
+     7. PHOTOS GALLERY (With Local Image Drag-and-Drop & Multi-File Import)
      ------------------------------------------------------------------------ */
   function mountPhotos(win, params = {}) {
     let previewPath = params.openPath || null;
+
+    function importLocalFiles(fileList) {
+      const files = Array.from(fileList || []).filter(f => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(f.name));
+      if (!files.length) {
+        global.AuraOS.toast('Photos', 'No supported image files found.');
+        return;
+      }
+      let imported = 0;
+      files.forEach(file => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          let name = file.name || `Photo_${Date.now()}.png`;
+          let counter = 1;
+          const dot = name.lastIndexOf('.');
+          const stem = dot > 0 ? name.slice(0, dot) : name;
+          const ext = dot > 0 ? name.slice(dot) : '.png';
+          while (VFS.getNode('/Pictures/' + name)) {
+            name = `${stem} (${counter++})${ext}`;
+          }
+          VFS.writeFile('/Pictures', name, '[Imported Local Image]', { imageUrl: reader.result });
+          imported++;
+          if (imported === files.length) {
+            global.AuraOS.toast('Photos Imported', `Added ${imported} image${imported > 1 ? 's' : ''} to /Pictures!`);
+          }
+        };
+        reader.readAsDataURL(file);
+      });
+    }
 
     function render() {
       const pics = VFS.listDir('/Pictures').filter(i => i.type === 'file' && i.imageUrl);
       const selected = previewPath ? pics.find(p => p.path === previewPath) : null;
 
+      win.body.innerHTML = `<div class="photos-shell" id="ph-shell"></div>`;
+      const shell = win.body.querySelector('#ph-shell');
+
       if (selected) {
-        win.body.innerHTML = `
+        shell.innerHTML = `
           <div class="exp-toolbar" style="justify-content:space-between;">
             <button class="tool-btn" id="ph-back">← All Photos</button>
             <strong>${escHtml(selected.name)}</strong>
-            <button class="tool-btn primary" id="ph-set-wp">Set as Wallpaper</button>
+            <div style="display:flex;gap:6px;">
+              <button class="tool-btn primary" id="ph-set-wp">Set as Wallpaper</button>
+              <button class="tool-btn" id="ph-del">Delete</button>
+            </div>
           </div>
-          <div style="flex:1;display:flex;align-items:center;justify-content:center;padding:18px;background:#0a0d14;overflow:hidden;">
+          <div style="flex:1;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(10,13,20,0.82);overflow:hidden;">
             <img src="${selected.imageUrl}" alt="${escHtml(selected.name)}" style="max-width:100%;max-height:100%;border-radius:10px;box-shadow:0 16px 40px rgba(0,0,0,0.5);" />
           </div>
+          <div id="ph-drop-overlay" class="photos-drop-overlay hidden">
+            <span style="font-size:34px;">🖼️</span>
+            <strong>Drop images here to import to /Pictures</strong>
+            <small>Supports PNG, JPG, WebP, GIF, and SVG</small>
+          </div>
         `;
-        win.body.querySelector('#ph-back').addEventListener('click', () => { previewPath = null; render(); });
-        win.body.querySelector('#ph-set-wp').addEventListener('click', () => {
+        shell.querySelector('#ph-back').addEventListener('click', () => { previewPath = null; render(); });
+        shell.querySelector('#ph-set-wp').addEventListener('click', () => {
           global.AuraOS.setCustomWallpaper(selected.imageUrl);
           global.AuraOS.toast('Wallpaper Updated', `Applied "${selected.name}" to your desktop.`);
         });
+        shell.querySelector('#ph-del').addEventListener('click', () => {
+          VFS.deleteItem(selected.path);
+          previewPath = null;
+        });
       } else {
-        win.body.innerHTML = `
+        shell.innerHTML = `
           <div class="exp-toolbar" style="justify-content:space-between;">
             <strong>Pictures Library (${pics.length})</strong>
-            <button class="tool-btn" id="ph-open-studio">Create in Design Studio</button>
+            <div style="display:flex;gap:6px;">
+              <label class="tool-btn primary" style="cursor:pointer;">
+                + Import Photos
+                <input id="ph-import-input" type="file" accept="image/*" multiple style="display:none;" />
+              </label>
+              <button class="tool-btn" id="ph-open-studio">Design Studio</button>
+            </div>
           </div>
           <div class="photos-grid">
             ${pics.map(p => `
@@ -1227,12 +1769,51 @@
               </div>
             `).join('')}
           </div>
+          <div class="exp-statusbar">
+            <span>Tip: Drag &amp; drop local images from your computer anywhere into this window</span>
+            <span>/Pictures</span>
+          </div>
+          <div id="ph-drop-overlay" class="photos-drop-overlay hidden">
+            <span style="font-size:34px;">🖼️</span>
+            <strong>Drop images here to import to /Pictures</strong>
+            <small>Supports PNG, JPG, WebP, GIF, and SVG</small>
+          </div>
         `;
-        win.body.querySelector('#ph-open-studio').addEventListener('click', () => global.AuraOS.launchApp('studio'));
-        win.body.querySelectorAll('.photo-card').forEach(c => {
+        shell.querySelector('#ph-open-studio').addEventListener('click', () => global.AuraOS.launchApp('studio'));
+        shell.querySelector('#ph-import-input').addEventListener('change', e => {
+          importLocalFiles(e.target.files);
+          e.target.value = '';
+        });
+        shell.querySelectorAll('.photo-card').forEach(c => {
           c.addEventListener('click', () => { previewPath = c.dataset.p; render(); });
         });
       }
+
+      // Bind local file Drag-and-Drop on the entire Photos shell
+      const dropOv = shell.querySelector('#ph-drop-overlay');
+      let dragDepth = 0;
+      shell.addEventListener('dragenter', e => {
+        e.preventDefault();
+        dragDepth++;
+        dropOv.classList.remove('hidden');
+      });
+      shell.addEventListener('dragover', e => {
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      });
+      shell.addEventListener('dragleave', () => {
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) dropOv.classList.add('hidden');
+      });
+      shell.addEventListener('drop', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        dragDepth = 0;
+        dropOv.classList.add('hidden');
+        if (e.dataTransfer?.files?.length) {
+          importLocalFiles(e.dataTransfer.files);
+        }
+      });
     }
 
     const unsub = VFS.subscribe(render);
@@ -1241,39 +1822,140 @@
   }
 
   /* ------------------------------------------------------------------------
-     8. AURA BROWSER
+     8. AURA BROWSER (Redesigned per Sketch: Floating URL Pill ↔ Vertical Tab Drawer)
      ------------------------------------------------------------------------ */
   function mountBrowser(win) {
-    let url = 'aura://home';
+    let tabCounter = 1;
+    function makeTab(url = 'aura://home') {
+      return {
+        id: 'ab-' + (tabCounter++),
+        url,
+        title: titleForUrl(url),
+        icon: iconForUrl(url)
+      };
+    }
+
+    function titleForUrl(u) {
+      if (u === 'aura://home') return 'Aura Surf Home';
+      if (u === 'aura://design') return 'AuraOS Design System';
+      try { return new URL(u).hostname.replace(/^www\./, ''); }
+      catch { return u.slice(0, 26); }
+    }
+
+    function iconForUrl(u) {
+      if (u === 'aura://home') return '🌐';
+      if (u === 'aura://design') return '🎨';
+      if (u.includes('wikipedia')) return '📖';
+      if (u.includes('openstreetmap')) return '🗺️';
+      return '🔗';
+    }
+
+    const tabs = [makeTab('aura://home')];
+    let activeId = tabs[0].id;
+    let expanded = false;
+
+    const currentTab = () => tabs.find(t => t.id === activeId) || tabs[0];
 
     win.body.innerHTML = `
-      <div class="browser-bar">
-        <button class="tool-btn" id="br-home" title="Home">⌂</button>
-        <input class="browser-url" id="br-url" type="text" value="${url}" />
-        <button class="tool-btn primary" id="br-go">Go</button>
+      <div class="ab-shell">
+        <div id="ab-nav" class="ab-floating-nav">
+          <div class="ab-url-row">
+            <input id="ab-url" class="ab-url-input" type="text" placeholder="URL (e.g. aura://home or https://...)" autocomplete="off" />
+            <button id="ab-expand-btn" class="ab-arrow-btn" title="Expand Tabs Drawer">↓</button>
+          </div>
+          <div id="ab-drawer-body" class="ab-drawer-body hidden">
+            <div id="ab-tabs-list" class="ab-tabs-list"></div>
+            <div class="ab-drawer-footer">
+              <button id="ab-new-tab" class="tool-btn primary">+ New Tab</button>
+              <button id="ab-collapse-btn" class="ab-arrow-btn" title="Collapse to URL Bar">↑</button>
+            </div>
+          </div>
+        </div>
+        <div id="ab-viewport" class="ab-viewport"></div>
       </div>
-      <div class="browser-viewport" id="br-view"></div>
     `;
 
-    const urlInput = win.body.querySelector('#br-url');
-    const view = win.body.querySelector('#br-view');
+    const navEl = win.body.querySelector('#ab-nav');
+    const urlInput = win.body.querySelector('#ab-url');
+    const expandBtn = win.body.querySelector('#ab-expand-btn');
+    const collapseBtn = win.body.querySelector('#ab-collapse-btn');
+    const drawerBody = win.body.querySelector('#ab-drawer-body');
+    const tabsList = win.body.querySelector('#ab-tabs-list');
+    const newTabBtn = win.body.querySelector('#ab-new-tab');
+    const viewport = win.body.querySelector('#ab-viewport');
 
-    function renderPage(target) {
-      url = target.trim() || 'aura://home';
-      urlInput.value = url;
+    function setExpanded(val) {
+      expanded = val;
+      navEl.classList.toggle('expanded', expanded);
+      drawerBody.classList.toggle('hidden', !expanded);
+      expandBtn.classList.toggle('hidden', expanded);
+    }
 
-      if (url === 'aura://home') {
-        view.innerHTML = `
-          <div style="max-width:680px;margin:34px auto;padding:0 22px;">
+    function renderTabs() {
+      tabsList.innerHTML = tabs.map(t => `
+        <div class="ab-tab-row ${t.id === activeId ? 'active' : ''}" data-ab-tab="${t.id}">
+          <span class="ab-tab-icon">${t.icon}</span>
+          <span class="ab-tab-title">${escHtml(t.title)}</span>
+          <button class="ab-tab-close" data-ab-close="${t.id}" title="Close Tab">✕</button>
+        </div>
+      `).join('');
+
+      tabsList.querySelectorAll('[data-ab-tab]').forEach(row => {
+        row.addEventListener('click', e => {
+          if (e.target.closest('.ab-tab-close')) return;
+          activeId = row.dataset.abTab;
+          renderAll();
+        });
+      });
+      tabsList.querySelectorAll('[data-ab-close]').forEach(btn => {
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          const cid = btn.dataset.abClose;
+          if (tabs.length === 1) {
+            tabs[0].url = 'aura://home';
+            tabs[0].title = titleForUrl('aura://home');
+            tabs[0].icon = iconForUrl('aura://home');
+          } else {
+            const idx = tabs.findIndex(t => t.id === cid);
+            if (idx >= 0) {
+              tabs.splice(idx, 1);
+              if (activeId === cid) activeId = tabs[Math.max(0, idx - 1)].id;
+            }
+          }
+          renderAll();
+        });
+      });
+    }
+
+    function navigate(rawUrl) {
+      const tab = currentTab();
+      let u = (rawUrl || '').trim() || 'aura://home';
+      if (!u.startsWith('aura://') && !/^https?:\/\//i.test(u)) {
+        u = 'https://' + u;
+      }
+      tab.url = u;
+      tab.title = titleForUrl(u);
+      tab.icon = iconForUrl(u);
+      renderAll();
+    }
+
+    function renderViewport() {
+      const tab = currentTab();
+      urlInput.value = tab.url;
+      win.setTitle(`Aura Browser — ${tab.title}`);
+
+      if (tab.url === 'aura://home') {
+        viewport.innerHTML = `
+          <div style="max-width:660px;margin:70px auto 32px;padding:0 24px;">
             <h1 style="margin:0 0 6px;font-size:26px;letter-spacing:-0.02em;">Aura Surf</h1>
-            <p style="margin:0 0 22px;color:var(--text-secondary);">Fast built-in hybrid browser with local Design OS showcases &amp; live web embeds.</p>
+            <p style="margin:0 0 22px;color:var(--text-secondary);">Click <strong>↓</strong> on the floating URL bar to open your vertical tab drawer.</p>
             <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;">
               <button class="setting-card" data-goto="aura://design" style="text-align:left;cursor:pointer;">
                 <strong style="display:block;margin-bottom:4px;">🎨 AuraOS Design System</strong>
                 <small style="color:var(--text-muted);">Tokens, Mica glass &amp; hybrid UI guidelines</small>
               </button>
               <button class="setting-card" data-goto="https://en.wikipedia.org/wiki/Desktop_environment" style="text-align:left;cursor:pointer;">
-                <strong style="display:block;margin-bottom:4px;">🌐 Wikipedia</strong>
+                <strong style="display:block;margin-bottom:4px;">📖 Wikipedia</strong>
                 <small style="color:var(--text-muted);">Desktop Environments</small>
               </button>
               <button class="setting-card" data-goto="https://www.openstreetmap.org/export/embed.html?bbox=106.62%2C10.74%2C106.74%2C10.82" style="text-align:left;cursor:pointer;">
@@ -1283,52 +1965,71 @@
             </div>
           </div>
         `;
-        view.querySelectorAll('[data-goto]').forEach(b => {
-          b.addEventListener('click', () => renderPage(b.dataset.goto));
+        viewport.querySelectorAll('[data-goto]').forEach(b => {
+          b.addEventListener('click', () => navigate(b.dataset.goto));
         });
-      } else if (url === 'aura://design') {
-        view.innerHTML = `
-          <div style="max-width:680px;margin:28px auto;padding:0 22px;line-height:1.6;">
-            <button class="subtle-pill-btn" id="back-home" style="margin-bottom:14px;">← Back to Home</button>
+      } else if (tab.url === 'aura://design') {
+        viewport.innerHTML = `
+          <div style="max-width:660px;margin:70px auto 32px;padding:0 24px;line-height:1.6;">
+            <button class="subtle-pill-btn" id="ab-back-home" style="margin-bottom:14px;">← Back to Home</button>
             <h2 style="margin:0 0 8px;">AuraOS Hybrid Design Philosophy</h2>
             <p style="color:var(--text-secondary);">AuraOS combines the serene spatial clarity of <strong>macOS</strong> with the multitasking ergonomics of <strong>Windows 11</strong>.</p>
             <div class="setting-card">
-              <strong>1. Dual Navigation Paradigm</strong>
-              <p style="margin:6px 0 0;color:var(--text-secondary);font-size:12.5px;">A persistent macOS top menu bar gives instant context and Control Center access, while a centered floating Dock hosts the Windows 11 Start Menu and running app indicators.</p>
+              <strong>1. Minimalist Floating Chrome</strong>
+              <p style="margin:6px 0 0;color:var(--text-secondary);font-size:12.5px;">Aura Browser keeps the viewport clean with a collapsible floating URL pill and vertical glass tab drawer.</p>
             </div>
             <div class="setting-card">
               <strong>2. Adaptive Window Chrome</strong>
-              <p style="margin:6px 0 0;color:var(--text-secondary);font-size:12.5px;">Enjoy macOS traffic lights paired with Windows 11 Snap Layouts &amp; edge Aero Snap — or switch cleanly to pure macOS or pure Windows 11 controls in Settings.</p>
+              <p style="margin:6px 0 0;color:var(--text-secondary);font-size:12.5px;">Enjoy macOS traffic lights paired with Windows 11 Snap Layouts &amp; Depth-of-Field background window blur.</p>
             </div>
           </div>
         `;
-        view.querySelector('#back-home').addEventListener('click', () => renderPage('aura://home'));
+        viewport.querySelector('#ab-back-home').addEventListener('click', () => navigate('aura://home'));
       } else {
-        const safeUrl = /^https?:\/\//i.test(url) ? url : 'https://' + url;
-        urlInput.value = safeUrl;
-        view.innerHTML = `<iframe class="browser-iframe" src="${escHtml(safeUrl)}" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>`;
+        viewport.innerHTML = `<iframe class="browser-iframe" src="${escHtml(tab.url)}" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>`;
       }
     }
 
-    win.body.querySelector('#br-home').addEventListener('click', () => renderPage('aura://home'));
-    win.body.querySelector('#br-go').addEventListener('click', () => renderPage(urlInput.value));
-    urlInput.addEventListener('keydown', e => { if (e.key === 'Enter') renderPage(urlInput.value); });
-    renderPage(url);
+    function renderAll() {
+      renderTabs();
+      renderViewport();
+    }
+
+    expandBtn.addEventListener('click', () => setExpanded(true));
+    collapseBtn.addEventListener('click', () => setExpanded(false));
+    newTabBtn.addEventListener('click', () => {
+      const nt = makeTab('aura://home');
+      tabs.push(nt);
+      activeId = nt.id;
+      renderAll();
+      urlInput.focus();
+      urlInput.select();
+    });
+    urlInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter') navigate(urlInput.value);
+    });
+
+    setExpanded(false);
+    renderAll();
   }
 
   /* ------------------------------------------------------------------------
-     9. SETTINGS (Appearance, Wallpapers, Hybrid Window Controls, About)
+     9. SETTINGS (Expanded v2.0: Appearance, Wallpaper, Desktop/Dock, Windows/GPU, Security, Date/Time, Storage, About)
      ------------------------------------------------------------------------ */
   function mountSettings(win) {
     let section = 'appearance';
 
     win.body.innerHTML = `
       <div class="app-split">
-        <aside class="app-sidebar">
+        <aside class="app-sidebar" style="width:204px;">
           <div class="sidebar-group-title">SYSTEM SETTINGS</div>
           <button class="sidebar-btn active" data-sec="appearance">🎨 Appearance</button>
           <button class="sidebar-btn" data-sec="wallpaper">🖼️ Wallpaper</button>
-          <button class="sidebar-btn" data-sec="windows">🪟 Window Style</button>
+          <button class="sidebar-btn" data-sec="desktop">🖥️ Desktop &amp; Dock</button>
+          <button class="sidebar-btn" data-sec="windows">⚡ Windows &amp; GPU</button>
+          <button class="sidebar-btn" data-sec="security">🔐 Security &amp; Boot</button>
+          <button class="sidebar-btn" data-sec="datetime">🕒 Date &amp; Time</button>
+          <button class="sidebar-btn" data-sec="storage">💾 Storage &amp; Backup</button>
           <button class="sidebar-btn" data-sec="about">ℹ️ About AuraOS</button>
         </aside>
         <section class="app-main">
@@ -1443,9 +2144,63 @@
           };
           reader.readAsDataURL(file);
         });
+      } else if (section === 'desktop') {
+        pane.innerHTML = `
+          <h2>Desktop &amp; Dock</h2>
+          <div class="setting-card">
+            <div class="setting-row">
+              <div>
+                <strong>Desktop Clock Widget</strong>
+                <small>Show or hide the floating clock &amp; quick status widget on Desktop</small>
+              </div>
+              <div class="segmented" id="set-wvis">
+                <button data-val="show" class="${cfg.widgetVisible !== false ? 'active' : ''}">Show</button>
+                <button data-val="hide" class="${cfg.widgetVisible === false ? 'active' : ''}">Hide</button>
+              </div>
+            </div>
+          </div>
+          <div class="setting-card">
+            <div class="setting-row">
+              <div>
+                <strong>Lock Clock Widget Position</strong>
+                <small>Prevent accidentally dragging the Desktop widget</small>
+              </div>
+              <div class="segmented" id="set-wpin">
+                <button data-val="pin" class="${cfg.widgetPinned ? 'active' : ''}">Pinned</button>
+                <button data-val="free" class="${!cfg.widgetPinned ? 'active' : ''}">Movable</button>
+              </div>
+            </div>
+          </div>
+          <div class="setting-card">
+            <div class="setting-row">
+              <div>
+                <strong>Auto-Arrange Desktop Icons</strong>
+                <small>Snap all Desktop icons back into clean vertical columns</small>
+              </div>
+              <button class="tool-btn" id="set-arrange">Auto-Arrange</button>
+            </div>
+          </div>
+          <div class="setting-card">
+            <div class="setting-row">
+              <div>
+                <strong>Reset Dock Layout</strong>
+                <small>Restore default pinned apps order and clear custom group separators</small>
+              </div>
+              <button class="tool-btn" id="set-reset-dock">Reset Dock</button>
+            </div>
+          </div>
+        `;
+        pane.querySelectorAll('#set-wvis button').forEach(b => {
+          b.addEventListener('click', () => { global.AuraOS.updateSettings({ widgetVisible: b.dataset.val === 'show' }); render(); });
+        });
+        pane.querySelectorAll('#set-wpin button').forEach(b => {
+          b.addEventListener('click', () => { global.AuraOS.updateSettings({ widgetPinned: b.dataset.val === 'pin' }); render(); });
+        });
+        pane.querySelector('#set-arrange').addEventListener('click', () => global.AuraOS.autoArrangeDesktop());
+        pane.querySelector('#set-reset-dock').addEventListener('click', () => global.AuraOS.resetDockDefaults());
       } else if (section === 'windows') {
         pane.innerHTML = `
-          <h2>Window Controls &amp; Hybrid Ergonomics</h2>
+          <h2>Windows &amp; GPU Performance</h2>
           <div class="setting-card">
             <div class="setting-row">
               <div>
@@ -1472,13 +2227,28 @@
             </div>
           </div>
           <div class="setting-card">
-            <strong>Multitasking Shortcuts</strong>
-            <ul style="margin:8px 0 0;padding-left:18px;color:var(--text-secondary);line-height:1.7;">
-              <li><code>Ctrl + K</code> — Open macOS Spotlight Search</li>
-              <li><code>Alt + S</code> — Toggle Windows 11 Start Menu</li>
-              <li>Drag any window to the left, right, or top screen edge for <strong>Aero Snap</strong></li>
-              <li>Hover the maximize dot or snap icon for <strong>Windows 11 Snap Layouts</strong></li>
-            </ul>
+            <div class="setting-row">
+              <div>
+                <strong>GPU Eco Mode</strong>
+                <small>Caps blur at 12px and disables backdrop blur on inactive windows to save GPU</small>
+              </div>
+              <div class="segmented" id="set-gpu-eco">
+                <button data-val="on" class="${cfg.gpuEco === 'on' ? 'active' : ''}">On</button>
+                <button data-val="off" class="${cfg.gpuEco !== 'on' ? 'active' : ''}">Off</button>
+              </div>
+            </div>
+          </div>
+          <div class="setting-card">
+            <div class="setting-row">
+              <div>
+                <strong>Reduce Motion / Animations</strong>
+                <small>Minimize spring transitions for instant response on low-power devices</small>
+              </div>
+              <div class="segmented" id="set-motion">
+                <button data-val="on" class="${cfg.reduceMotion === 'on' ? 'active' : ''}">On</button>
+                <button data-val="off" class="${cfg.reduceMotion !== 'on' ? 'active' : ''}">Off</button>
+              </div>
+            </div>
           </div>
         `;
         pane.querySelectorAll('#set-ctrl button').forEach(b => {
@@ -1486,6 +2256,167 @@
         });
         pane.querySelectorAll('#set-depth-blur button').forEach(b => {
           b.addEventListener('click', () => { global.AuraOS.setDepthBlur(b.dataset.val); render(); });
+        });
+        pane.querySelectorAll('#set-gpu-eco button').forEach(b => {
+          b.addEventListener('click', () => { global.AuraOS.setGpuEco(b.dataset.val); render(); });
+        });
+        pane.querySelectorAll('#set-motion button').forEach(b => {
+          b.addEventListener('click', () => { global.AuraOS.setReduceMotion(b.dataset.val); render(); });
+        });
+      } else if (section === 'security') {
+        pane.innerHTML = `
+          <h2>Security &amp; Boot</h2>
+          <div class="setting-card">
+            <div class="setting-row">
+              <div>
+                <strong>Require Login PIN</strong>
+                <small>Ask for your PIN after booting or locking AuraOS</small>
+              </div>
+              <div class="segmented" id="set-reqpin">
+                <button data-val="on" class="${cfg.requirePin !== false ? 'active' : ''}">On</button>
+                <button data-val="off" class="${cfg.requirePin === false ? 'active' : ''}">Off</button>
+              </div>
+            </div>
+          </div>
+          <div class="setting-card">
+            <div class="setting-row">
+              <div>
+                <strong>Change Login PIN</strong>
+                <small>Current PIN length: ${(cfg.pin || '1234').length} chars</small>
+              </div>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <input id="set-pin-input" class="setting-inline-input" type="password" maxlength="12" value="${escHtml(cfg.pin || '1234')}" placeholder="New PIN" />
+                <button class="tool-btn primary" id="set-pin-save">Save PIN</button>
+              </div>
+            </div>
+          </div>
+          <div class="setting-card">
+            <div class="setting-row">
+              <div>
+                <strong>Fast Boot (Skip Boot Picker)</strong>
+                <small>Boot directly into AuraOS without pausing on AuraBoot UEFI Manager</small>
+              </div>
+              <div class="segmented" id="set-fastboot">
+                <button data-val="on" class="${cfg.fastBoot ? 'active' : ''}">On</button>
+                <button data-val="off" class="${!cfg.fastBoot ? 'active' : ''}">Off</button>
+              </div>
+            </div>
+          </div>
+          <div class="setting-card">
+            <div class="setting-row">
+              <div>
+                <strong>UEFI Firmware Setup</strong>
+                <small>Restart into AuraBoot UEFI Manager for low-level options</small>
+              </div>
+              <button class="tool-btn" id="set-open-uefi">Restart to Boot Menu</button>
+            </div>
+          </div>
+        `;
+        pane.querySelectorAll('#set-reqpin button').forEach(b => {
+          b.addEventListener('click', () => { global.AuraOS.updateSettings({ requirePin: b.dataset.val === 'on' }); render(); });
+        });
+        pane.querySelector('#set-pin-save').addEventListener('click', () => {
+          const val = (pane.querySelector('#set-pin-input').value || '').trim();
+          if (!val) { global.AuraOS.toast('Invalid PIN', 'PIN cannot be empty.'); return; }
+          global.AuraOS.updateSettings({ pin: val });
+          global.AuraOS.toast('Security Updated', 'Your AuraOS Login PIN has been updated.');
+          render();
+        });
+        pane.querySelectorAll('#set-fastboot button').forEach(b => {
+          b.addEventListener('click', () => { global.AuraOS.updateSettings({ fastBoot: b.dataset.val === 'on' }); render(); });
+        });
+        pane.querySelector('#set-open-uefi').addEventListener('click', () => global.AuraOS.openBootMenu());
+      } else if (section === 'datetime') {
+        pane.innerHTML = `
+          <h2>Date &amp; Time</h2>
+          <div class="setting-card">
+            <div class="setting-row">
+              <div>
+                <strong>Clock Format</strong>
+                <small>Choose 24-hour or 12-hour AM/PM clock across taskbar, widget, and lock screen</small>
+              </div>
+              <div class="segmented" id="set-24h">
+                <button data-val="24" class="${cfg.clock24h !== false ? 'active' : ''}">24-Hour</button>
+                <button data-val="12" class="${cfg.clock24h === false ? 'active' : ''}">12-Hour</button>
+              </div>
+            </div>
+          </div>
+          <div class="setting-card">
+            <div class="setting-row">
+              <div>
+                <strong>Show Seconds on Taskbar Clock</strong>
+                <small>Display live seconds in the bottom-right system tray clock</small>
+              </div>
+              <div class="segmented" id="set-sec">
+                <button data-val="on" class="${cfg.showSeconds ? 'active' : ''}">On</button>
+                <button data-val="off" class="${!cfg.showSeconds ? 'active' : ''}">Off</button>
+              </div>
+            </div>
+          </div>
+        `;
+        pane.querySelectorAll('#set-24h button').forEach(b => {
+          b.addEventListener('click', () => { global.AuraOS.updateSettings({ clock24h: b.dataset.val === '24' }); render(); });
+        });
+        pane.querySelectorAll('#set-sec button').forEach(b => {
+          b.addEventListener('click', () => { global.AuraOS.updateSettings({ showSeconds: b.dataset.val === 'on' }); render(); });
+        });
+      } else if (section === 'storage') {
+        const stats = VFS.getStats();
+        const pct = Math.min(100, Math.max(2, (stats.bytes / (5 * 1024 * 1024)) * 100));
+        pane.innerHTML = `
+          <h2>Storage &amp; Backup</h2>
+          <div class="setting-card">
+            <div class="setting-row">
+              <strong>Virtual File System (localStorage)</strong>
+              <span style="font-size:12px;color:var(--text-secondary);">${stats.kb} KB / 5,120 KB</span>
+            </div>
+            <div class="storage-bar-track"><div class="storage-bar-fill" style="width:${pct.toFixed(1)}%;"></div></div>
+            <small style="color:var(--text-muted);">${stats.files} files · ${stats.folders} folders · ${stats.trashCount} items in Trash</small>
+          </div>
+          <div class="setting-card">
+            <div class="setting-row">
+              <div>
+                <strong>Backup &amp; Restore VFS</strong>
+                <small>Export all AuraOS files to a JSON file or restore from an existing backup</small>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button class="tool-btn primary" id="st-exp-json">Export JSON</button>
+                <label class="tool-btn" style="cursor:pointer;">
+                  Import JSON
+                  <input id="st-imp-json" type="file" accept=".json,application/json" style="display:none;" />
+                </label>
+              </div>
+            </div>
+          </div>
+          <div class="setting-card">
+            <div class="setting-row">
+              <div>
+                <strong>Factory Reset Virtual File System</strong>
+                <small>Restore default Desktop, Documents, and Pictures files</small>
+              </div>
+              <button class="tool-btn" id="reset-vfs">Reset Files</button>
+            </div>
+          </div>
+        `;
+        pane.querySelector('#st-exp-json').addEventListener('click', () => {
+          global.AuraOS.exportVfsBackup();
+          global.AuraOS.toast('Backup Exported', 'Downloaded AuraOS VFS JSON backup.');
+        });
+        pane.querySelector('#st-imp-json').addEventListener('change', e => {
+          const f = e.target.files?.[0];
+          if (!f) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            const res = VFS.importJSON(reader.result);
+            if (res.ok) { global.AuraOS.toast('Backup Restored', 'Successfully imported VFS backup.'); render(); }
+            else global.AuraOS.toast('Import Failed', res.error);
+          };
+          reader.readAsText(f);
+        });
+        pane.querySelector('#reset-vfs').addEventListener('click', () => {
+          VFS.resetFS();
+          global.AuraOS.toast('System Reset', 'Default files and folders have been restored.');
+          render();
         });
       } else {
         pane.innerHTML = `
@@ -1500,24 +2431,20 @@
               </svg>
             </div>
             <div>
-              <strong style="font-size:16px;display:block;">AuraOS 1.0 Hybrid Edition</strong>
-              <small style="color:var(--text-secondary);">macOS Clarity × Windows 11 Productivity — Pure HTML5/CSS/JS</small>
+              <strong style="font-size:16px;display:block;">AuraOS 2.0 Hybrid Edition</strong>
+              <small style="color:var(--text-secondary);">macOS Clarity × Windows 11 Productivity — 15 Apps · Pure HTML5/CSS/JS</small>
             </div>
           </div>
           <div class="setting-card">
-            <div class="setting-row">
-              <div>
-                <strong>Reset Virtual File System</strong>
-                <small>Restore default Desktop, Documents, and Pictures files</small>
-              </div>
-              <button class="tool-btn" id="reset-vfs">Reset Files</button>
-            </div>
+            <strong>Keyboard Shortcuts</strong>
+            <ul style="margin:8px 0 0;padding-left:18px;color:var(--text-secondary);line-height:1.7;">
+              <li><code>Ctrl + K</code> — Spotlight Search &amp; Quick Math</li>
+              <li><code>Alt + S</code> — Windows 11 Start Menu</li>
+              <li><code>F2</code> — Rename selected item in Explorer</li>
+              <li>Right-click <strong>Start</strong> — Power User menu (<code>Win + X</code>)</li>
+            </ul>
           </div>
         `;
-        pane.querySelector('#reset-vfs').addEventListener('click', () => {
-          VFS.resetFS();
-          global.AuraOS.toast('System Reset', 'Default files and folders have been restored.');
-        });
       }
     }
 
@@ -2027,132 +2954,285 @@
   }
 
   /* ------------------------------------------------------------------------
-     15. ARCADE (Playable 2048 & Neon Snake)
+     15. ARCADE HUB (Game Selector + Animated/Responsive 2048, Snake, Minesweeper, Tetris, Tic-Tac-Toe)
      ------------------------------------------------------------------------ */
   function mountArcade(win) {
-    let mode = '2048';
-    let snakeTimer = null;
+    const BEST_KEY = 'auraos_arcade_best_v1';
+    let bests = {};
+    try { bests = JSON.parse(localStorage.getItem(BEST_KEY) || '{}'); } catch { bests = {}; }
+    function saveBest(gameId, score) {
+      if (score > (bests[gameId] || 0)) {
+        bests[gameId] = score;
+        try { localStorage.setItem(BEST_KEY, JSON.stringify(bests)); } catch (_) {}
+      }
+    }
+
+    let activeGame = null;
+    let activeTimer = null;
+    let activeKeyHandler = null;
+
+    const GAMES = [
+      { id: '2048', name: '2048', desc: 'Slide & merge tiles with smooth 4-way animation. Maximizes cleanly!', icon: '🔢', grad: 'linear-gradient(145deg,#f59e0b,#ea580c)' },
+      { id: 'snake', name: 'Neon Snake', desc: 'Classic endless neon snake with wrap-around edges.', icon: '🐍', grad: 'linear-gradient(145deg,#06b6d4,#2563eb)' },
+      { id: 'minesweeper', name: 'Minesweeper', desc: '9×9 minefield — left-click reveal, right-click to plant flags.', icon: '💣', grad: 'linear-gradient(145deg,#f43f5e,#be123c)' },
+      { id: 'tetris', name: 'Neon Tetris', desc: 'Rotate & stack Tetrominoes with Space hard-drop.', icon: '🧱', grad: 'linear-gradient(145deg,#8b5cf6,#4f46e5)' },
+      { id: 'ttt', name: 'Tic-Tac-Toe AI', desc: 'Quick 3×3 neon match against a smart Aura AI opponent.', icon: '⭕', grad: 'linear-gradient(145deg,#10b981,#047857)' }
+    ];
 
     win.body.innerHTML = `
-      <div class="clock-tabs" style="justify-content:space-between;align-items:center;">
-        <div style="display:flex;gap:6px;">
-          <button class="clock-tab active" data-g="2048">2048</button>
-          <button class="clock-tab" data-g="snake">Neon Snake</button>
-        </div>
-        <span id="arc-score" style="font-size:12px;font-weight:600;color:var(--text-secondary);">Score: 0</span>
+      <div class="arc-topbar" id="arc-topbar">
+        <strong style="font-size:13px;">🎮 AuraOS Arcade Library</strong>
+        <span id="arc-score" style="font-size:12px;font-weight:600;color:var(--text-secondary);">5 Games Available</span>
       </div>
       <div class="arcade-body" id="arc-body"></div>
     `;
 
+    const topbar = win.body.querySelector('#arc-topbar');
     const body = win.body.querySelector('#arc-body');
-    const scoreEl = win.body.querySelector('#arc-score');
 
-    // --- 2048 ---
-    let board = [];
-    let score2048 = 0;
-    const tileColors = {
-      2: '#334155', 4: '#475569', 8: '#0284c7', 16: '#2563eb', 32: '#4f46e5',
-      64: '#7c3aed', 128: '#059669', 256: '#d97706', 512: '#ea580c', 1024: '#e11d48', 2048: '#f59e0b'
-    };
-
-    function spawn2048() {
-      const empty = [];
-      board.forEach((v, i) => { if (!v) empty.push(i); });
-      if (empty.length) board[empty[Math.floor(Math.random() * empty.length)]] = Math.random() < 0.9 ? 2 : 4;
+    function cleanupGame() {
+      if (activeTimer) { clearInterval(activeTimer); activeTimer = null; }
+      if (activeKeyHandler) { document.removeEventListener('keydown', activeKeyHandler); activeKeyHandler = null; }
     }
 
-    function init2048() {
-      clearInterval(snakeTimer);
-      board = Array(16).fill(0);
-      score2048 = 0;
-      spawn2048(); spawn2048();
-      render2048();
-    }
-
-    function slideLine(line) {
-      let arr = line.filter(Boolean);
-      for (let i = 0; i < arr.length - 1; i++) {
-        if (arr[i] === arr[i + 1]) {
-          arr[i] *= 2;
-          score2048 += arr[i];
-          arr.splice(i + 1, 1);
-        }
-      }
-      while (arr.length < 4) arr.push(0);
-      return arr;
-    }
-
-    function move2048(dir) {
-      const before = board.join(',');
-      if (dir === 'left' || dir === 'right') {
-        for (let r = 0; r < 4; r++) {
-          let row = [board[r*4], board[r*4+1], board[r*4+2], board[r*4+3]];
-          if (dir === 'right') row.reverse();
-          row = slideLine(row);
-          if (dir === 'right') row.reverse();
-          for (let c = 0; c < 4; c++) board[r*4+c] = row[c];
-        }
-      } else {
-        for (let c = 0; c < 4; c++) {
-          let col = [board[c], board[c+4], board[c+8], board[c+12]];
-          if (dir === 'down') col.reverse();
-          col = slideLine(col);
-          if (dir === 'down') col.reverse();
-          for (let r = 0; r < 4; r++) board[r*4+c] = col[r];
-        }
-      }
-      if (board.join(',') !== before) {
-        spawn2048();
-        render2048();
-      }
-    }
-
-    function render2048() {
-      scoreEl.textContent = `Score: ${score2048}`;
-      body.innerHTML = `
-        <div class="g2048-grid">
-          ${board.map(v => `<div class="g2048-cell" style="${v ? `background:${tileColors[v] || '#f43f5e'};color:#fff;` : ''}">${v || ''}</div>`).join('')}
+    function setHeader(gameTitle, scoreText, onRestart) {
+      topbar.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button class="tool-btn" id="arc-back">← Games</button>
+          <strong style="font-size:13px;">${escHtml(gameTitle)}</strong>
         </div>
-        <div style="display:flex;gap:8px;align-items:center;">
-          <small style="color:var(--text-muted);">Use Arrow Keys or WASD</small>
-          <button class="tool-btn primary" id="g2048-rst">New Game</button>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span id="arc-score" style="font-size:12px;font-weight:600;color:var(--text-secondary);font-variant-numeric:tabular-nums;">${escHtml(scoreText)}</span>
+          ${onRestart ? `<button class="tool-btn primary" id="arc-restart">Restart</button>` : ''}
         </div>
       `;
-      body.querySelector('#g2048-rst').addEventListener('click', init2048);
+      topbar.querySelector('#arc-back').addEventListener('click', showLauncher);
+      if (onRestart) topbar.querySelector('#arc-restart').addEventListener('click', onRestart);
     }
 
-    // --- Neon Snake ---
-    let snake = [], food = { x: 10, y: 10 }, dir = { x: 1, y: 0 }, nextDir = { x: 1, y: 0 }, snakeScore = 0;
-    function initSnake() {
-      clearInterval(snakeTimer);
-      snake = [{ x: 8, y: 8 }, { x: 7, y: 8 }, { x: 6, y: 8 }];
-      dir = { x: 1, y: 0 }; nextDir = { x: 1, y: 0 };
-      food = { x: 14, y: 10 };
-      snakeScore = 0;
-      scoreEl.textContent = 'Score: 0';
+    function setScoreText(txt) {
+      const el = topbar.querySelector('#arc-score');
+      if (el) el.textContent = txt;
+    }
+
+    function showLauncher() {
+      cleanupGame();
+      activeGame = null;
+      win.setTitle('Arcade — Select a Game');
+      topbar.innerHTML = `
+        <strong style="font-size:13px;">🎮 AuraOS Arcade Library</strong>
+        <span style="font-size:12px;color:var(--text-muted);">Choose a game to play</span>
+      `;
+      body.style.justifyContent = 'flex-start';
+      body.innerHTML = `
+        <div class="arc-launcher">
+          <div class="arc-launcher-grid">
+            ${GAMES.map(g => `
+              <button class="arc-game-card" data-pick="${g.id}">
+                <div class="arc-game-icon" style="background:${g.grad};">${g.icon}</div>
+                <div>
+                  <strong>${g.name}</strong>
+                  <small>${g.desc}</small>
+                </div>
+                <div class="arc-game-foot">
+                  <span>Best: ${bests[g.id] || 0}</span>
+                  <span style="color:var(--accent);font-weight:600;">Play →</span>
+                </div>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      `;
+      body.querySelectorAll('[data-pick]').forEach(btn => {
+        btn.addEventListener('click', () => launchGame(btn.dataset.pick));
+      });
+    }
+
+    function launchGame(id) {
+      cleanupGame();
+      activeGame = id;
+      body.style.justifyContent = 'center';
+      if (id === '2048') start2048();
+      else if (id === 'snake') startSnake();
+      else if (id === 'minesweeper') startMinesweeper();
+      else if (id === 'tetris') startTetris();
+      else if (id === 'ttt') startTicTacToe();
+    }
+
+    /* ---- GAME 1: 2048 (4-Way Slide Animation + Full Responsive Scale) ---- */
+    function start2048() {
+      win.setTitle('Arcade — 2048');
+      const tileColors = {
+        2: '#334155', 4: '#475569', 8: '#0284c7', 16: '#2563eb', 32: '#4f46e5',
+        64: '#7c3aed', 128: '#059669', 256: '#d97706', 512: '#ea580c', 1024: '#e11d48', 2048: '#f59e0b'
+      };
+      let nextTid = 1;
+      let tiles = []; // { id, val, r, c, isNew, isMerged }
+      let score = 0;
+
+      setHeader('2048', `Score: 0 · Best: ${bests['2048'] || 0}`, start2048);
+      body.innerHTML = `
+        <div class="g2048-stage">
+          <div class="g2048-board" id="g2048-board">
+            <div class="g2048-bg-grid">${Array.from({ length: 16 }, () => '<div class="g2048-slot"></div>').join('')}</div>
+            <div class="g2048-tiles-layer" id="g2048-layer"></div>
+          </div>
+        </div>
+        <small style="color:var(--text-muted);flex-shrink:0;">Use Arrow Keys, WASD, or swipe on the board · Maximize window to scale board</small>
+      `;
+
+      const boardEl = body.querySelector('#g2048-board');
+      const layerEl = body.querySelector('#g2048-layer');
+
+      function spawnTile() {
+        const occ = new Set(tiles.map(t => `${t.r},${t.c}`));
+        const empty = [];
+        for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) if (!occ.has(`${r},${c}`)) empty.push({ r, c });
+        if (!empty.length) return;
+        const cell = empty[Math.floor(Math.random() * empty.length)];
+        tiles.push({ id: nextTid++, val: Math.random() < 0.9 ? 2 : 4, r: cell.r, c: cell.c, isNew: true, isMerged: false });
+      }
+
+      function syncDOM() {
+        saveBest('2048', score);
+        setScoreText(`Score: ${score} · Best: ${bests['2048'] || 0}`);
+        const liveIds = new Set(tiles.map(t => String(t.id)));
+        Array.from(layerEl.children).forEach(el => {
+          if (!liveIds.has(el.dataset.tid)) el.remove();
+        });
+        tiles.forEach(t => {
+          let el = layerEl.querySelector(`[data-tid="${t.id}"]`);
+          if (!el) {
+            el = document.createElement('div');
+            el.className = 'g2048-tile';
+            el.dataset.tid = String(t.id);
+            el.innerHTML = `<div class="g2048-tile-inner"></div>`;
+            layerEl.appendChild(el);
+          }
+          el.style.setProperty('--r', String(t.r));
+          el.style.setProperty('--c', String(t.c));
+          el.classList.toggle('is-new', Boolean(t.isNew));
+          el.classList.toggle('is-merged', Boolean(t.isMerged));
+          const inner = el.firstElementChild;
+          inner.textContent = String(t.val);
+          inner.style.background = tileColors[t.val] || '#f43f5e';
+        });
+      }
+
+      function move(dir) {
+        const dr = dir === 'up' ? -1 : dir === 'down' ? 1 : 0;
+        const dc = dir === 'left' ? -1 : dir === 'right' ? 1 : 0;
+        const grid = Array.from({ length: 4 }, () => Array(4).fill(null));
+        tiles.forEach(t => { t.isNew = false; t.isMerged = false; grid[t.r][t.c] = t; });
+
+        const rows = dir === 'down' ? [3, 2, 1, 0] : [0, 1, 2, 3];
+        const cols = dir === 'right' ? [3, 2, 1, 0] : [0, 1, 2, 3];
+        let moved = false;
+        const toRemove = new Set();
+
+        for (const r of rows) {
+          for (const c of cols) {
+            const tile = grid[r][c];
+            if (!tile) continue;
+            let nr = r, nc = c;
+            while (true) {
+              const tr = nr + dr, tc = nc + dc;
+              if (tr < 0 || tr > 3 || tc < 0 || tc > 3) break;
+              const next = grid[tr][tc];
+              if (!next) {
+                grid[nr][nc] = null;
+                nr = tr; nc = tc;
+                grid[nr][nc] = tile;
+                moved = true;
+              } else if (next.val === tile.val && !next.isMerged && !tile.isMerged) {
+                grid[nr][nc] = null;
+                tile.r = tr; tile.c = tc;
+                next.val *= 2;
+                next.isMerged = true;
+                score += next.val;
+                toRemove.add(tile.id);
+                moved = true;
+                break;
+              } else {
+                break;
+              }
+            }
+            if (!toRemove.has(tile.id)) { tile.r = nr; tile.c = nc; }
+          }
+        }
+
+        if (!moved) return;
+        syncDOM(); // First animate sliding tiles to their target cells
+        setTimeout(() => {
+          tiles = tiles.filter(t => !toRemove.has(t.id));
+          spawnTile();
+          syncDOM();
+        }, 125);
+      }
+
+      // Pointer swipe support on the 2048 board
+      let sx = 0, sy = 0, swiping = false;
+      boardEl.addEventListener('pointerdown', e => { sx = e.clientX; sy = e.clientY; swiping = true; });
+      boardEl.addEventListener('pointerup', e => {
+        if (!swiping) return;
+        swiping = false;
+        const dx = e.clientX - sx, dy = e.clientY - sy;
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
+        if (Math.abs(dx) > Math.abs(dy)) move(dx > 0 ? 'right' : 'left');
+        else move(dy > 0 ? 'down' : 'up');
+      });
+
+      activeKeyHandler = e => {
+        if (WM.getActiveWindow()?.id !== win.id) return;
+        const k = e.key.toLowerCase();
+        if (k === 'arrowleft' || k === 'a') { e.preventDefault(); move('left'); }
+        else if (k === 'arrowright' || k === 'd') { e.preventDefault(); move('right'); }
+        else if (k === 'arrowup' || k === 'w') { e.preventDefault(); move('up'); }
+        else if (k === 'arrowdown' || k === 's') { e.preventDefault(); move('down'); }
+      };
+      document.addEventListener('keydown', activeKeyHandler);
+
+      spawnTile(); spawnTile();
+      syncDOM();
+    }
+
+    /* ---- GAME 2: NEON SNAKE ---- */
+    function startSnake() {
+      win.setTitle('Arcade — Neon Snake');
+      let snake = [{ x: 8, y: 8 }, { x: 7, y: 8 }, { x: 6, y: 8 }];
+      let dir = { x: 1, y: 0 }, nextDir = { x: 1, y: 0 };
+      let food = { x: 14, y: 10 }, score = 0;
+
+      setHeader('Neon Snake', `Score: 0 · Best: ${bests.snake || 0}`, startSnake);
       body.innerHTML = `
         <canvas id="snk-cv" class="snake-canvas" width="320" height="320"></canvas>
-        <div style="display:flex;gap:8px;align-items:center;">
-          <small style="color:var(--text-muted);">Use Arrow Keys or WASD</small>
-          <button class="tool-btn primary" id="snk-rst">Restart</button>
-        </div>
+        <small style="color:var(--text-muted);">Use Arrow Keys or WASD</small>
       `;
-      body.querySelector('#snk-rst').addEventListener('click', initSnake);
-      const cv = body.querySelector('#snk-cv');
-      const ctx = cv.getContext('2d');
+      const ctx = body.querySelector('#snk-cv').getContext('2d');
 
-      snakeTimer = setInterval(() => {
+      activeKeyHandler = e => {
+        if (WM.getActiveWindow()?.id !== win.id) return;
+        const k = e.key.toLowerCase();
+        if ((k === 'arrowleft' || k === 'a') && dir.x !== 1) { e.preventDefault(); nextDir = { x: -1, y: 0 }; }
+        else if ((k === 'arrowright' || k === 'd') && dir.x !== -1) { e.preventDefault(); nextDir = { x: 1, y: 0 }; }
+        else if ((k === 'arrowup' || k === 'w') && dir.y !== 1) { e.preventDefault(); nextDir = { x: 0, y: -1 }; }
+        else if ((k === 'arrowdown' || k === 's') && dir.y !== -1) { e.preventDefault(); nextDir = { x: 0, y: 1 }; }
+      };
+      document.addEventListener('keydown', activeKeyHandler);
+
+      activeTimer = setInterval(() => {
         dir = nextDir;
         const head = { x: (snake[0].x + dir.x + 20) % 20, y: (snake[0].y + dir.y + 20) % 20 };
         if (snake.some(s => s.x === head.x && s.y === head.y)) {
-          clearInterval(snakeTimer);
-          global.AuraOS.toast('Neon Snake', `Game Over! Final Score: ${snakeScore}`);
+          clearInterval(activeTimer); activeTimer = null;
+          global.AuraOS.toast('Neon Snake', `Game Over! Score: ${score}`);
           return;
         }
         snake.unshift(head);
         if (head.x === food.x && head.y === food.y) {
-          snakeScore += 10;
-          scoreEl.textContent = `Score: ${snakeScore}`;
+          score += 10;
+          saveBest('snake', score);
+          setScoreText(`Score: ${score} · Best: ${bests.snake || 0}`);
           food = { x: Math.floor(Math.random() * 20), y: Math.floor(Math.random() * 20) };
         } else {
           snake.pop();
@@ -2160,9 +3240,7 @@
         ctx.fillStyle = '#090d18';
         ctx.fillRect(0, 0, 320, 320);
         ctx.fillStyle = '#f43f5e';
-        ctx.beginPath();
-        ctx.arc(food.x * 16 + 8, food.y * 16 + 8, 6, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(food.x * 16 + 8, food.y * 16 + 8, 6, 0, Math.PI * 2); ctx.fill();
         snake.forEach((s, i) => {
           ctx.fillStyle = i === 0 ? '#38bdf8' : '#2563eb';
           ctx.fillRect(s.x * 16 + 1, s.y * 16 + 1, 14, 14);
@@ -2170,38 +3248,236 @@
       }, 115);
     }
 
-    function onKey(e) {
-      if (WM.getActiveWindow()?.id !== win.id) return;
-      const k = e.key.toLowerCase();
-      if (mode === '2048') {
-        if (k === 'arrowleft' || k === 'a') { e.preventDefault(); move2048('left'); }
-        else if (k === 'arrowright' || k === 'd') { e.preventDefault(); move2048('right'); }
-        else if (k === 'arrowup' || k === 'w') { e.preventDefault(); move2048('up'); }
-        else if (k === 'arrowdown' || k === 's') { e.preventDefault(); move2048('down'); }
-      } else {
-        if ((k === 'arrowleft' || k === 'a') && dir.x !== 1) { e.preventDefault(); nextDir = { x: -1, y: 0 }; }
-        else if ((k === 'arrowright' || k === 'd') && dir.x !== -1) { e.preventDefault(); nextDir = { x: 1, y: 0 }; }
-        else if ((k === 'arrowup' || k === 'w') && dir.y !== 1) { e.preventDefault(); nextDir = { x: 0, y: -1 }; }
-        else if ((k === 'arrowdown' || k === 's') && dir.y !== -1) { e.preventDefault(); nextDir = { x: 0, y: 1 }; }
+    /* ---- GAME 3: MINESWEEPER (Dò mìn 9×9) ---- */
+    function startMinesweeper() {
+      win.setTitle('Arcade — Minesweeper');
+      const N = 9, MINES = 10;
+      const cells = Array.from({ length: N * N }, () => ({ mine: false, open: false, flag: false, count: 0 }));
+      let placed = 0, over = false, revealedSafe = 0;
+      while (placed < MINES) {
+        const i = Math.floor(Math.random() * cells.length);
+        if (!cells[i].mine) { cells[i].mine = true; placed++; }
       }
+      const neighbors = idx => {
+        const r = Math.floor(idx / N), c = idx % N, out = [];
+        for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+          if (!dr && !dc) continue;
+          const nr = r + dr, nc = c + dc;
+          if (nr >= 0 && nr < N && nc >= 0 && nc < N) out.push(nr * N + nc);
+        }
+        return out;
+      };
+      cells.forEach((cell, i) => { cell.count = neighbors(i).filter(ni => cells[ni].mine).length; });
+      const numColors = ['', '#60a5fa', '#34d399', '#fb7185', '#a78bfa', '#f59e0b', '#2dd4bf', '#e2e8f0', '#94a3b8'];
+
+      function reveal(idx) {
+        const cell = cells[idx];
+        if (over || cell.open || cell.flag) return;
+        cell.open = true;
+        if (cell.mine) {
+          over = true;
+          cells.forEach(c => { if (c.mine) c.open = true; });
+          global.AuraOS.toast('Minesweeper', 'Boom! Hit a mine — try again.');
+          return;
+        }
+        revealedSafe++;
+        if (cell.count === 0) neighbors(idx).forEach(ni => { if (!cells[ni].open) reveal(ni); });
+        if (revealedSafe === N * N - MINES) {
+          over = true;
+          saveBest('minesweeper', (bests.minesweeper || 0) + 1);
+          global.AuraOS.toast('Minesweeper', 'Victory! You cleared the minefield!');
+        }
+      }
+
+      function render() {
+        const flags = cells.filter(c => c.flag).length;
+        setScoreText(`Mines: ${MINES - flags} · Wins: ${bests.minesweeper || 0}`);
+        body.innerHTML = `
+          <div class="ms-grid" id="ms-grid">
+            ${cells.map((c, i) => `
+              <button class="ms-cell ${c.open ? 'open' : ''} ${c.open && c.mine ? 'mine' : ''}" data-ms="${i}" style="${c.open && c.count ? `color:${numColors[c.count]};` : ''}">
+                ${c.open ? (c.mine ? '💣' : (c.count || '')) : (c.flag ? '🚩' : '')}
+              </button>
+            `).join('')}
+          </div>
+          <small style="color:var(--text-muted);">Left-click to reveal · Right-click to flag 🚩</small>
+        `;
+        body.querySelectorAll('[data-ms]').forEach(btn => {
+          const i = Number(btn.dataset.ms);
+          btn.addEventListener('click', () => { reveal(i); render(); });
+          btn.addEventListener('contextmenu', e => {
+            e.preventDefault(); e.stopPropagation();
+            if (!over && !cells[i].open) { cells[i].flag = !cells[i].flag; render(); }
+          });
+        });
+      }
+      setHeader('Minesweeper', `Mines: ${MINES}`, startMinesweeper);
+      render();
     }
 
-    document.addEventListener('keydown', onKey);
-    win.body.querySelectorAll('[data-g]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        win.body.querySelectorAll('[data-g]').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        mode = btn.dataset.g;
-        if (mode === '2048') init2048();
-        else initSnake();
-      });
-    });
+    /* ---- GAME 4: NEON TETRIS ---- */
+    function startTetris() {
+      win.setTitle('Arcade — Neon Tetris');
+      const COLS = 10, ROWS = 20, BS = 18;
+      const grid = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+      const SHAPES = [
+        { m: [[1,1,1,1]], c: '#38bdf8' },
+        { m: [[1,1],[1,1]], c: '#fbbf24' },
+        { m: [[0,1,0],[1,1,1]], c: '#a78bfa' },
+        { m: [[1,0,0],[1,1,1]], c: '#3b82f6' },
+        { m: [[0,0,1],[1,1,1]], c: '#f97316' },
+        { m: [[0,1,1],[1,1,0]], c: '#34d399' },
+        { m: [[1,1,0],[0,1,1]], c: '#f43f5e' }
+      ];
+      let score = 0;
+      const randPiece = () => {
+        const s = SHAPES[Math.floor(Math.random() * SHAPES.length)];
+        return { m: s.m.map(r => [...r]), c: s.c, x: 3, y: 0 };
+      };
+      let piece = randPiece();
 
-    win.onClose = () => {
-      clearInterval(snakeTimer);
-      document.removeEventListener('keydown', onKey);
-    };
-    init2048();
+      setHeader('Neon Tetris', `Score: 0 · Best: ${bests.tetris || 0}`, startTetris);
+      body.innerHTML = `
+        <canvas id="tet-cv" class="snake-canvas" width="${COLS * BS}" height="${ROWS * BS}"></canvas>
+        <small style="color:var(--text-muted);">← / → Move · ↑ Rotate · ↓ Drop · Space Hard Drop</small>
+      `;
+      const ctx = body.querySelector('#tet-cv').getContext('2d');
+
+      function collides(m, ox, oy) {
+        for (let r = 0; r < m.length; r++) for (let c = 0; c < m[r].length; c++) {
+          if (!m[r][c]) continue;
+          const x = ox + c, y = oy + r;
+          if (x < 0 || x >= COLS || y >= ROWS || (y >= 0 && grid[y][x])) return true;
+        }
+        return false;
+      }
+
+      function merge() {
+        piece.m.forEach((row, r) => row.forEach((v, c) => {
+          if (v && piece.y + r >= 0) grid[piece.y + r][piece.x + c] = piece.c;
+        }));
+        let cleared = 0;
+        for (let r = ROWS - 1; r >= 0; r--) {
+          if (grid[r].every(Boolean)) {
+            grid.splice(r, 1);
+            grid.unshift(Array(COLS).fill(null));
+            cleared++; r++;
+          }
+        }
+        if (cleared) {
+          score += [0, 100, 300, 500, 800][cleared] || 800;
+          saveBest('tetris', score);
+          setScoreText(`Score: ${score} · Best: ${bests.tetris || 0}`);
+        }
+        piece = randPiece();
+        if (collides(piece.m, piece.x, piece.y)) {
+          clearInterval(activeTimer); activeTimer = null;
+          global.AuraOS.toast('Neon Tetris', `Game Over! Score: ${score}`);
+        }
+      }
+
+      function draw() {
+        ctx.fillStyle = '#090d18';
+        ctx.fillRect(0, 0, COLS * BS, ROWS * BS);
+        grid.forEach((row, r) => row.forEach((col, c) => {
+          if (col) { ctx.fillStyle = col; ctx.fillRect(c * BS + 1, r * BS + 1, BS - 2, BS - 2); }
+        }));
+        piece.m.forEach((row, r) => row.forEach((v, c) => {
+          if (v) { ctx.fillStyle = piece.c; ctx.fillRect((piece.x + c) * BS + 1, (piece.y + r) * BS + 1, BS - 2, BS - 2); }
+        }));
+      }
+
+      activeKeyHandler = e => {
+        if (WM.getActiveWindow()?.id !== win.id || !activeTimer) return;
+        const k = e.key.toLowerCase();
+        if (k === 'arrowleft' || k === 'a') { e.preventDefault(); if (!collides(piece.m, piece.x - 1, piece.y)) piece.x--; }
+        else if (k === 'arrowright' || k === 'd') { e.preventDefault(); if (!collides(piece.m, piece.x + 1, piece.y)) piece.x++; }
+        else if (k === 'arrowdown' || k === 's') { e.preventDefault(); if (!collides(piece.m, piece.x, piece.y + 1)) piece.y++; }
+        else if (k === 'arrowup' || k === 'w') {
+          e.preventDefault();
+          const rot = piece.m[0].map((_, i) => piece.m.map(row => row[i]).reverse());
+          if (!collides(rot, piece.x, piece.y)) piece.m = rot;
+        } else if (k === ' ') {
+          e.preventDefault();
+          while (!collides(piece.m, piece.x, piece.y + 1)) piece.y++;
+          merge();
+        }
+        draw();
+      };
+      document.addEventListener('keydown', activeKeyHandler);
+
+      activeTimer = setInterval(() => {
+        if (!collides(piece.m, piece.x, piece.y + 1)) piece.y++;
+        else merge();
+        draw();
+      }, 420);
+      draw();
+    }
+
+    /* ---- GAME 5: TIC-TAC-TOE AI ---- */
+    function startTicTacToe() {
+      win.setTitle('Arcade — Tic-Tac-Toe AI');
+      let cells = Array(9).fill('');
+      let winLine = [];
+      let status = 'Your turn (X)';
+      const LINES = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+
+      function checkWin(b) {
+        for (const l of LINES) if (b[l[0]] && b[l[0]] === b[l[1]] && b[l[1]] === b[l[2]]) return { who: b[l[0]], line: l };
+        return b.every(Boolean) ? { who: 'draw', line: [] } : null;
+      }
+
+      function aiMove() {
+        const empty = cells.map((v, i) => v ? -1 : i).filter(i => i >= 0);
+        if (!empty.length) return;
+        for (const mark of ['O', 'X']) {
+          for (const i of empty) {
+            cells[i] = mark;
+            const w = checkWin(cells);
+            cells[i] = '';
+            if (w && w.who === mark) { cells[i] = 'O'; return; }
+          }
+        }
+        if (!cells[4]) { cells[4] = 'O'; return; }
+        cells[empty[Math.floor(Math.random() * empty.length)]] = 'O';
+      }
+
+      function render() {
+        setScoreText(`Wins: ${bests.ttt || 0} · ${status}`);
+        body.innerHTML = `
+          <div class="ttt-grid">
+            ${cells.map((v, i) => `
+              <button class="ttt-cell ${winLine.includes(i) ? 'win' : ''}" data-ttt="${i}" ${v || winLine.length ? 'disabled' : ''} style="color:${v === 'X' ? '#38bdf8' : '#fb7185'};">${v}</button>
+            `).join('')}
+          </div>
+          <small style="color:var(--text-muted);">${escHtml(status)}</small>
+        `;
+        body.querySelectorAll('[data-ttt]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const i = Number(btn.dataset.ttt);
+            if (cells[i] || winLine.length) return;
+            cells[i] = 'X';
+            let res = checkWin(cells);
+            if (!res) {
+              aiMove();
+              res = checkWin(cells);
+            }
+            if (res) {
+              winLine = res.line;
+              if (res.who === 'X') { status = 'You Win!'; saveBest('ttt', (bests.ttt || 0) + 1); }
+              else if (res.who === 'O') status = 'Aura AI Wins!';
+              else status = 'Draw!';
+            }
+            render();
+          });
+        });
+      }
+      setHeader('Tic-Tac-Toe AI', `Wins: ${bests.ttt || 0}`, startTicTacToe);
+      render();
+    }
+
+    win.onClose = cleanupGame;
+    showLauncher();
   }
 
   global.AuraApps = {

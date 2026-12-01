@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/os.css" />
+  <link rel="stylesheet" href="css/os.css?v=2.5" />
 </head>
 <body class="os-booting">
   <!-- Desktop Wallpaper Layer -->
@@ -20,8 +20,12 @@
     <!-- Desktop Icons Grid -->
     <div id="desktop-icons" class="desktop-icons" aria-label="Desktop Shortcuts"></div>
 
-    <!-- Desktop Widgets (Top Right Corner) -->
+    <!-- Desktop Widgets (Draggable & Pinnable) -->
     <aside id="desktop-widget" class="desktop-widget" aria-label="Clock & Quick Status">
+      <div class="widget-drag-bar">
+        <span class="widget-drag-label">Aura Clock</span>
+        <button id="widget-pin-btn" class="widget-pin-btn" title="Pin / Lock Widget Position">📌</button>
+      </div>
       <div class="widget-clock-row">
         <div id="widget-time" class="widget-time">15:54</div>
         <div class="widget-meta">
@@ -447,16 +451,53 @@
         </button>
       </div>
 
-      <!-- Optional UEFI Inspector Panel -->
+      <!-- Real Interactive UEFI Firmware Setup Utility -->
       <div id="boot-uefi-panel" class="boot-uefi-panel hidden">
-        <div class="uefi-grid">
-          <div><span>Firmware</span><strong>AuraUEFI v2.6.11</strong></div>
-          <div><span>Architecture</span><strong>WebKit / HTML5 Hybrid</strong></div>
-          <div><span>Storage</span><strong>VFS LocalStorage (Active)</strong></div>
-          <div><span>Default PIN</span><strong>1234</strong></div>
+        <div class="uefi-title-bar">
+          <span>AuraUEFI Setup Utility v2.6.11</span>
+          <span id="uefi-vfs-stats" class="uefi-stats-badge">0 files · 0 KB</span>
         </div>
-        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
-          <button id="uefi-reset-vfs" class="tool-btn">Reset VFS Storage</button>
+
+        <div class="uefi-settings-grid">
+          <div class="uefi-field">
+            <label for="uefi-default-mode">Default Boot OS</label>
+            <select id="uefi-default-mode">
+              <option value="hybrid-dark">AuraOS 1.0 (Hybrid Dark)</option>
+              <option value="hybrid-light">AuraOS Light (Daylight)</option>
+            </select>
+          </div>
+
+          <div class="uefi-field">
+            <label for="uefi-pin-input">Login PIN (4–12 chars)</label>
+            <input id="uefi-pin-input" type="text" maxlength="12" value="1234" placeholder="1234" autocomplete="off" />
+          </div>
+
+          <label class="uefi-toggle-row">
+            <span>Fast Boot (Skip Boot Menu)</span>
+            <input id="uefi-fast-boot" type="checkbox" />
+          </label>
+
+          <label class="uefi-toggle-row">
+            <span>Require Login PIN</span>
+            <input id="uefi-require-pin" type="checkbox" checked />
+          </label>
+
+          <label class="uefi-toggle-row">
+            <span>Depth Blur (Background Windows)</span>
+            <input id="uefi-depth-blur" type="checkbox" checked />
+          </label>
+
+          <label class="uefi-toggle-row">
+            <span>GPU Eco Mode (Lighter Blur)</span>
+            <input id="uefi-gpu-eco" type="checkbox" />
+          </label>
+        </div>
+
+        <div class="uefi-actions-row">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button id="uefi-export-vfs" class="tool-btn">Export VFS JSON</button>
+            <button id="uefi-reset-vfs" class="tool-btn">Factory Reset VFS</button>
+          </div>
           <button id="uefi-boot-now" class="tool-btn primary">Save &amp; Boot AuraOS →</button>
         </div>
       </div>
@@ -467,20 +508,20 @@
       </div>
     </div>
 
-    <!-- Stage 2: Animated Boot Splash -->
+    <!-- Stage 2: Windows-style Boot Splash Screen -->
     <div id="boot-splash" class="boot-splash hidden">
-      <div class="boot-logo-orb">
-        <svg viewBox="0 0 24 24" width="44" height="44" fill="none">
-          <rect x="2.5" y="2.5" width="8.5" height="8.5" rx="2.5" fill="#fff"/>
-          <rect x="13" y="2.5" width="8.5" height="8.5" rx="4.25" fill="#93c5fd"/>
-          <rect x="2.5" y="13" width="8.5" height="8.5" rx="4.25" fill="#93c5fd"/>
-          <rect x="13" y="13" width="8.5" height="8.5" rx="2.5" fill="#fff"/>
+      <div class="win-boot-logo">
+        <svg viewBox="0 0 64 64" width="76" height="76" fill="none">
+          <rect x="6" y="6" width="24" height="24" rx="5" fill="#60a5fa"/>
+          <rect x="34" y="6" width="24" height="24" rx="12" fill="#38bdf8"/>
+          <rect x="6" y="34" width="24" height="24" rx="12" fill="#818cf8"/>
+          <rect x="34" y="34" width="24" height="24" rx="5" fill="#60a5fa"/>
         </svg>
       </div>
-      <div class="boot-progress-track">
-        <div id="boot-progress-fill" class="boot-progress-fill"></div>
+      <div class="win-spinner" aria-label="Loading">
+        <span></span><span></span><span></span><span></span><span></span><span></span>
       </div>
-      <div id="boot-status-text" class="boot-status-text">Initializing AuraOS Kernel...</div>
+      <div id="boot-status-text" class="boot-status-text">Starting AuraOS...</div>
     </div>
   </div>
 
@@ -515,9 +556,9 @@
   </div>
 
   <!-- OS Scripts -->
-  <script src="js/vfs.js"></script>
-  <script src="js/wm.js"></script>
-  <script src="js/apps.js"></script>
-  <script src="js/os.js"></script>
+  <script src="js/vfs.js?v=2.5"></script>
+  <script src="js/wm.js?v=2.5"></script>
+  <script src="js/apps.js?v=2.5"></script>
+  <script src="js/os.js?v=2.5"></script>
 </body>
 </html>

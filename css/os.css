@@ -2363,3 +2363,1005 @@ html[data-depth-blur="on"] .os-window:not(.focused):not(.minimized):not(.closing
   from { transform: rotate(0deg); }
   to   { transform: rotate(360deg); }
 }
+
+
+/* ==========================================================================
+   v2.0 Section 1 & 2: Windows Boot Screen, Real UEFI, Draggable Desktop/Widget, GPU Eco
+   ========================================================================== */
+
+/* GPU Eco Mode (drastically reduces GPU compositor load with many open windows) */
+html[data-gpu-eco="on"] {
+  --blur-strength: 12px;
+}
+html[data-gpu-eco="on"] .os-window:not(.focused) {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: rgba(16, 19, 28, 0.88) !important;
+}
+html[data-theme="light"][data-gpu-eco="on"] .os-window:not(.focused) {
+  background: rgba(244, 247, 253, 0.90) !important;
+}
+
+/* Windows 11-style Boot Splash */
+.win-boot-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 0 36px rgba(59, 130, 246, 0.45));
+  animation: winLogoFade 0.65s ease-out;
+}
+@keyframes winLogoFade {
+  from { opacity: 0; transform: scale(0.92); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+.win-spinner {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  margin-top: 10px;
+}
+.win-spinner span {
+  position: absolute;
+  inset: 0;
+  animation: winDotOrbit 2.2s cubic-bezier(0.32, 0.08, 0.24, 1) infinite;
+}
+.win-spinner span::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 5.5px;
+  height: 5.5px;
+  margin-left: -2.75px;
+  border-radius: 50%;
+  background: #e2e8f0;
+  box-shadow: 0 0 8px rgba(96, 165, 250, 0.6);
+}
+.win-spinner span:nth-child(1) { animation-delay: 0s; }
+.win-spinner span:nth-child(2) { animation-delay: 0.14s; }
+.win-spinner span:nth-child(3) { animation-delay: 0.28s; }
+.win-spinner span:nth-child(4) { animation-delay: 0.42s; }
+.win-spinner span:nth-child(5) { animation-delay: 0.56s; }
+.win-spinner span:nth-child(6) { animation-delay: 0.70s; }
+
+@keyframes winDotOrbit {
+  0%   { transform: rotate(0deg); opacity: 1; }
+  75%  { transform: rotate(360deg); opacity: 1; }
+  88%  { transform: rotate(360deg); opacity: 0; }
+  100% { transform: rotate(360deg); opacity: 0; }
+}
+
+/* Interactive UEFI Setup Utility */
+.uefi-title-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+  color: #93c5fd;
+  font-weight: 600;
+  font-size: 12px;
+}
+.uefi-stats-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: rgba(59, 130, 246, 0.16);
+  color: #bfdbfe;
+}
+.uefi-settings-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 14px;
+  margin-bottom: 14px;
+}
+.uefi-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.uefi-field label {
+  font-size: 11px;
+  color: rgba(203, 213, 225, 0.72);
+}
+.uefi-field select,
+.uefi-field input {
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f8fafc;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  outline: none;
+}
+.uefi-field select:focus,
+.uefi-field input:focus {
+  border-color: #60a5fa;
+}
+.uefi-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color: #e2e8f0;
+  cursor: pointer;
+}
+.uefi-toggle-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: #3b82f6;
+  cursor: pointer;
+}
+.uefi-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* Free-Positioned Draggable Desktop Icons */
+.desktop-icons {
+  position: absolute;
+  inset: 0 0 calc(var(--dock-space) + 8px) 0;
+  display: block;
+  pointer-events: none;
+  z-index: 2;
+}
+.desktop-icon {
+  position: absolute;
+  pointer-events: auto;
+  width: 84px;
+  min-height: 86px;
+}
+.desktop-icon.dragging {
+  z-index: 30;
+  opacity: 0.88;
+  transform: scale(1.06);
+  background: rgba(59, 130, 246, 0.24);
+  border-color: rgba(96, 165, 250, 0.72);
+  box-shadow: 0 16px 34px rgba(0, 0, 0, 0.42);
+  transition: none;
+}
+.desktop-icon.drop-target,
+.dock-item.drop-target {
+  background: rgba(59, 130, 246, 0.34) !important;
+  border-color: #60a5fa !important;
+  box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.65);
+  transform: scale(1.08);
+}
+
+/* Draggable & Pinnable Desktop Clock Widget */
+.desktop-widget {
+  cursor: grab;
+}
+.desktop-widget.pinned {
+  cursor: default;
+}
+.desktop-widget.dragging {
+  cursor: grabbing;
+  transition: none !important;
+  box-shadow: 0 24px 52px rgba(0, 0, 0, 0.48), 0 0 0 1.5px var(--accent-ring);
+  z-index: 15;
+}
+.widget-drag-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  opacity: 0.72;
+  transition: opacity 0.15s ease;
+}
+.desktop-widget:hover .widget-drag-bar {
+  opacity: 1;
+}
+.widget-drag-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.widget-pin-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  opacity: 0.55;
+  transition: background 0.14s ease, opacity 0.14s ease, transform 0.16s var(--spring);
+}
+.widget-pin-btn:hover {
+  background: var(--bg-card-hover);
+  opacity: 1;
+  transform: scale(1.1);
+}
+.desktop-widget.pinned .widget-pin-btn {
+  background: var(--accent-soft);
+  opacity: 1;
+}
+
+
+/* ==========================================================================
+   v2.0 Section 3 & 4: Dock Drag/Separators + Explorer Tabs, Tree View & Marquee
+   ========================================================================== */
+
+/* Dock Drag-to-Reorder & Custom Group Separators */
+.dock-item.dock-dragging {
+  opacity: 0.42;
+  transform: scale(0.92);
+}
+.dock-item.dock-drop-before {
+  box-shadow: -3px 0 0 0 var(--accent);
+}
+.dock-item.dock-drop-after {
+  box-shadow: 3px 0 0 0 var(--accent);
+}
+.dock-custom-sep {
+  position: relative;
+  width: 10px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  border-radius: 4px;
+  transition: background 0.14s ease;
+}
+.dock-custom-sep::before {
+  content: '';
+  width: 1.5px;
+  height: 24px;
+  border-radius: 99px;
+  background: var(--border-glass);
+  transition: background 0.15s ease, height 0.15s ease;
+}
+.dock-custom-sep:hover {
+  background: var(--bg-card-hover);
+}
+.dock-custom-sep:hover::before {
+  background: var(--accent);
+  height: 28px;
+}
+
+/* Explorer Multi-Tab Strip */
+.exp-tabbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px 0;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+.exp-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  max-width: 176px;
+  padding: 0 10px;
+  border-radius: 9px 9px 0 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: none;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+  flex-shrink: 0;
+}
+.exp-tab:hover {
+  background: var(--bg-card);
+  color: var(--text-primary);
+}
+.exp-tab.active {
+  background: var(--bg-content);
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
+  font-weight: 600;
+}
+.exp-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.exp-tab-close {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  opacity: 0.6;
+  transition: background 0.12s ease, opacity 0.12s ease;
+}
+.exp-tab-close:hover {
+  background: var(--bg-card-hover);
+  opacity: 1;
+}
+.exp-tab-add {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  margin-bottom: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.exp-tab-add:hover {
+  background: var(--bg-card-hover);
+  color: var(--text-primary);
+}
+
+/* Windows-style Recursive Navigation Tree in Explorer Sidebar */
+.tree-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.tree-row:hover {
+  background: var(--bg-card-hover);
+  color: var(--text-primary);
+}
+.tree-row.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.tree-row.drop-target,
+.sidebar-btn.drop-target {
+  background: rgba(59, 130, 246, 0.28) !important;
+  outline: 1.5px solid #60a5fa;
+  color: #fff;
+}
+.tree-caret {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  opacity: 0.72;
+  transition: transform 0.16s ease, background 0.12s ease;
+}
+.tree-caret:hover {
+  background: var(--bg-card-hover);
+  opacity: 1;
+}
+.tree-caret.empty {
+  visibility: hidden;
+}
+.tree-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Explorer Marquee Selection & File Drag-Drop */
+.exp-files {
+  position: relative;
+  user-select: none;
+}
+.exp-marquee {
+  position: absolute;
+  z-index: 15;
+  background: rgba(59, 130, 246, 0.20);
+  border: 1px solid rgba(96, 165, 250, 0.85);
+  border-radius: 4px;
+  pointer-events: none;
+}
+.exp-item.dragging-file,
+.exp-list-row.dragging-file {
+  opacity: 0.45;
+}
+.exp-item.drop-target,
+.exp-list-row.drop-target {
+  background: rgba(59, 130, 246, 0.28) !important;
+  border-color: #60a5fa !important;
+  outline: 1.5px solid #60a5fa;
+}
+
+
+/* ==========================================================================
+   v2.0 Section 5 & 6: Terminal Export Modal & Sketch-based Aura Browser
+   ========================================================================== */
+
+/* Terminal Export Menu Modal (`exp -m`) */
+.exp-modal-list {
+  max-height: 240px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 10px 0 14px;
+}
+.exp-modal-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid transparent;
+  text-align: left;
+  transition: background 0.13s ease, border-color 0.13s ease, transform 0.14s ease;
+}
+.exp-modal-row:hover {
+  background: var(--bg-card-hover);
+  transform: translateX(2px);
+}
+.exp-modal-row.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-ring);
+}
+.exp-modal-row-meta {
+  flex: 1;
+  min-width: 0;
+}
+.exp-modal-row-meta strong {
+  display: block;
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.exp-modal-row-meta small {
+  display: block;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* Redesigned Aura Browser (Matches User Sketch 1 & Sketch 2) */
+.ab-shell {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-content);
+}
+.ab-viewport {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+}
+.ab-floating-nav {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 25;
+  width: min(306px, calc(100% - 24px));
+  border-radius: 14px;
+  background: var(--bg-glass-strong);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--border-glass);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.36), inset 0 1px 0 var(--border-inner);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: height 0.28s var(--spring), border-radius 0.24s ease, box-shadow 0.24s ease;
+}
+.ab-floating-nav.expanded {
+  bottom: 12px;
+  border-radius: 16px;
+  padding: 10px;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.48), inset 0 1px 0 var(--border-inner);
+  animation: abDrawerExpand 0.26s var(--spring);
+}
+@keyframes abDrawerExpand {
+  from { opacity: 0.85; transform: scaleY(0.92); transform-origin: top left; }
+  to   { opacity: 1; transform: scaleY(1); transform-origin: top left; }
+}
+.ab-url-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ab-url-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 9px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.ab-url-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2.5px var(--accent-soft);
+}
+.ab-arrow-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+  transition: background 0.14s ease, transform 0.18s var(--spring);
+}
+.ab-arrow-btn:hover {
+  background: var(--bg-card-hover);
+  transform: translateY(-1px);
+}
+.ab-arrow-btn:active {
+  transform: scale(0.92);
+}
+
+.ab-drawer-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ab-tabs-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ab-tab-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.16s var(--spring);
+}
+.ab-tab-row:hover {
+  background: var(--bg-card-hover);
+  transform: translateX(2px);
+}
+.ab-tab-row.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-ring);
+}
+.ab-tab-icon {
+  font-size: 14px;
+  flex-shrink: 0;
+}
+.ab-tab-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ab-tab-close {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.ab-tab-close:hover {
+  background: rgba(244, 63, 94, 0.24);
+  color: #fda4af;
+}
+.ab-drawer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+
+/* ==========================================================================
+   v2.0 Section 7 & 8: OneUI Calculator Animations & 5-Game Arcade Hub
+   ========================================================================== */
+
+/* Samsung OneUI Calculator Styling & Animations */
+.calc-wrap.oneui {
+  gap: 10px;
+  padding: 14px 16px 16px;
+}
+.calc-wrap.oneui .calc-display {
+  min-height: 108px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  justify-content: space-between;
+  overflow: hidden;
+}
+.calc-wrap.oneui .calc-expr {
+  font-size: 13px;
+  color: var(--text-muted);
+  min-height: 20px;
+  transition: transform 0.24s var(--spring), opacity 0.2s ease;
+}
+.calc-wrap.oneui .calc-expr.slide-up {
+  animation: oneuiExprSlide 0.28s var(--spring);
+}
+.calc-wrap.oneui .calc-val {
+  font-size: 36px;
+  font-weight: 700;
+  line-height: 1.15;
+  transition: color 0.2s ease, transform 0.2s var(--spring);
+}
+.calc-wrap.oneui .calc-val.result-pop {
+  color: var(--accent);
+  animation: oneuiResultPop 0.32s var(--spring);
+}
+.calc-preview {
+  font-size: 14px;
+  min-height: 18px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.78;
+}
+.calc-wrap.oneui .calc-grid {
+  gap: 9px;
+}
+.calc-wrap.oneui .calc-btn {
+  position: relative;
+  overflow: hidden;
+  border-radius: 999px;
+  font-size: 18px;
+  font-weight: 600;
+  transition: transform 0.16s var(--spring), background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+.calc-wrap.oneui .calc-btn:active {
+  transform: scale(0.90);
+}
+.calc-wrap.oneui .calc-btn.op-active {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 6px 16px var(--accent-soft);
+}
+.calc-wrap.oneui .calc-btn.eq {
+  background: linear-gradient(145deg, #22c55e, #16a34a);
+  color: #fff;
+  box-shadow: 0 8px 18px rgba(34, 197, 94, 0.28);
+}
+.calc-wrap.oneui .calc-btn.eq:hover {
+  background: linear-gradient(145deg, #16a34a, #15803d);
+}
+.oneui-ripple {
+  position: absolute;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.36);
+  transform: scale(0);
+  pointer-events: none;
+  animation: oneuiRippleAnim 0.42s ease-out forwards;
+}
+@keyframes oneuiRippleAnim {
+  to { transform: scale(2.8); opacity: 0; }
+}
+@keyframes oneuiExprSlide {
+  0%   { opacity: 0.3; transform: translateY(14px) scale(1.06); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes oneuiResultPop {
+  0%   { transform: scale(0.84) translateY(8px); opacity: 0.5; }
+  65%  { transform: scale(1.06) translateY(-2px); opacity: 1; }
+  100% { transform: scale(1) translateY(0); opacity: 1; }
+}
+
+/* Arcade v2 Launcher & Responsive Games */
+.arc-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-sidebar);
+  flex-shrink: 0;
+}
+.arc-launcher {
+  flex: 1;
+  width: 100%;
+  padding: 18px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.arc-launcher-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: 12px;
+}
+.arc-game-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 15px;
+  border-radius: 15px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.22s var(--spring), background 0.15s ease, border-color 0.15s ease, box-shadow 0.2s ease;
+}
+.arc-game-card:hover {
+  transform: translateY(-4px);
+  background: var(--bg-card-hover);
+  border-color: var(--accent-ring);
+  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.26);
+}
+.arc-game-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.26);
+}
+.arc-game-card strong { display: block; font-size: 14px; margin-bottom: 2px; }
+.arc-game-card small { display: block; font-size: 11.5px; color: var(--text-muted); line-height: 1.35; }
+.arc-game-foot {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+/* Responsive 2048 Board (Scales Full-Size When Window Maximizes!) */
+.g2048-stage {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  container-type: size;
+  padding: 6px;
+}
+.g2048-board {
+  position: relative;
+  width: min(100cqw, 100cqh, 540px);
+  height: min(100cqw, 100cqh, 540px);
+  min-width: 240px;
+  min-height: 240px;
+  container-type: inline-size;
+  border-radius: 16px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-glass);
+  padding: 8px;
+  touch-action: none;
+  user-select: none;
+}
+.g2048-bg-grid {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  grid-template-rows: repeat(4, 1fr);
+  gap: 8px;
+}
+.g2048-slot {
+  border-radius: 10px;
+  background: rgba(148, 163, 184, 0.13);
+}
+.g2048-tiles-layer {
+  position: absolute;
+  inset: 8px;
+  pointer-events: none;
+}
+.g2048-tile {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 25%;
+  height: 25%;
+  padding: 4px;
+  transform: translate(calc(var(--c) * 100%), calc(var(--r) * 100%));
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+.g2048-tile-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: clamp(16px, 7.2cqi, 44px);
+  font-weight: 800;
+  color: #fff;
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.25);
+}
+.g2048-tile.is-new .g2048-tile-inner {
+  animation: tileSpawn 0.2s var(--spring);
+}
+.g2048-tile.is-merged .g2048-tile-inner {
+  animation: tileMerge 0.22s var(--spring);
+}
+@keyframes tileSpawn {
+  from { transform: scale(0.35); opacity: 0.2; }
+  to   { transform: scale(1); opacity: 1; }
+}
+@keyframes tileMerge {
+  0%   { transform: scale(0.9); }
+  55%  { transform: scale(1.16); }
+  100% { transform: scale(1); }
+}
+
+/* Minesweeper */
+.ms-grid {
+  display: grid;
+  grid-template-columns: repeat(9, 34px);
+  grid-template-rows: repeat(9, 34px);
+  gap: 4px;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-glass);
+}
+.ms-cell {
+  border-radius: 7px;
+  background: var(--bg-card-hover);
+  border: 1px solid var(--border-subtle);
+  font-size: 14px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.12s var(--spring), background 0.12s ease;
+}
+.ms-cell:hover:not(.open) { transform: scale(1.06); background: rgba(59, 130, 246, 0.24); }
+.ms-cell.open { background: rgba(0, 0, 0, 0.22); border-color: transparent; cursor: default; }
+.ms-cell.mine { background: rgba(244, 63, 94, 0.35); }
+
+/* Tic-Tac-Toe AI */
+.ttt-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 88px);
+  grid-template-rows: repeat(3, 88px);
+  gap: 10px;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-glass);
+}
+.ttt-cell {
+  border-radius: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  font-size: 36px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.16s var(--spring), background 0.14s ease;
+}
+.ttt-cell:hover:not(:disabled) { background: var(--bg-card-hover); transform: scale(1.04); }
+.ttt-cell.win { background: var(--accent-soft); border-color: var(--accent); animation: tileMerge 0.28s var(--spring); }
+
+
+/* ==========================================================================
+   v2.0 Section 9 & 10: Photos Local Drag-Drop Overlay, Reduce Motion & Storage Bar
+   ========================================================================== */
+
+/* Reduce Motion Mode */
+html[data-reduce-motion="on"] *,
+html[data-reduce-motion="on"] *::before,
+html[data-reduce-motion="on"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* Photos Local Drag-and-Drop Overlay */
+.photos-shell {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.photos-drop-overlay {
+  position: absolute;
+  inset: 10px;
+  z-index: 30;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.78);
+  backdrop-filter: blur(12px);
+  border: 2px dashed #60a5fa;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: #f8fafc;
+  pointer-events: none;
+  animation: fadeIn 0.14s ease;
+}
+.photos-drop-overlay strong { font-size: 16px; }
+.photos-drop-overlay small { color: #93c5fd; font-size: 12px; }
+
+/* Settings Storage Meter */
+.storage-bar-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 99px;
+  background: var(--bg-input);
+  overflow: hidden;
+  margin: 10px 0 8px;
+}
+.storage-bar-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #38bdf8, #3b82f6, #818cf8);
+  transition: width 0.35s ease;
+}
+.setting-inline-input {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  width: 130px;
+  outline: none;
+}
+.setting-inline-input:focus { border-color: var(--accent); }

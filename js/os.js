@@ -3,8 +3,7 @@
    ========================================================================== */
 
 (function (global) {
-  const CFG_KEY = 'auraos_cfg_v3';
-  const OS_PIN = '1234';
+  const CFG_KEY = 'auraos_cfg_v4';
   const ALL_APP_ORDER = ['explorer', 'notes', 'code', 'terminal', 'studio', 'music', 'monitor', 'browser', 'settings'];
 
   const defaultCfg = {
@@ -15,7 +14,20 @@
     controls: 'hybrid',
     blur: 28,
     depthBlur: 'on',
-    pinnedDock: [...ALL_APP_ORDER]
+    gpuEco: 'off',
+    reduceMotion: 'off',
+    clock24h: true,
+    showSeconds: false,
+    defaultBootMode: 'hybrid-dark',
+    fastBoot: false,
+    requirePin: true,
+    pin: '1234',
+    pinnedDock: [...ALL_APP_ORDER],
+    desktopShortcuts: ['studio'],
+    desktopPositions: {},
+    widgetPos: null,
+    widgetPinned: false,
+    widgetVisible: true
   };
 
   let cfg = { ...defaultCfg };
@@ -53,7 +65,9 @@
     document.documentElement.dataset.accent = cfg.accent;
     document.documentElement.dataset.controls = cfg.controls;
     document.documentElement.dataset.depthBlur = cfg.depthBlur || 'on';
-    document.documentElement.style.setProperty('--blur-strength', cfg.blur + 'px');
+    document.documentElement.dataset.gpuEco = cfg.gpuEco || 'off';
+    document.documentElement.dataset.reduceMotion = cfg.reduceMotion || 'off';
+    document.documentElement.style.setProperty('--blur-strength', (cfg.gpuEco === 'on' ? Math.min(cfg.blur, 12) : cfg.blur) + 'px');
 
     const wp = document.getElementById('wallpaper');
     wp.className = 'wallpaper ' + (cfg.customWallpaper ? '' : cfg.wallpaper);
@@ -66,6 +80,7 @@
       const map = { hybrid: 'Hybrid', macos: 'macOS', windows: 'Windows' };
       ctrlBtn.textContent = 'Controls: ' + (map[cfg.controls] || 'Hybrid');
     }
+    applyWidgetState();
   }
 
   function setTheme(theme) { cfg.theme = theme; saveCfg(); applyCfg(); }
@@ -75,6 +90,44 @@
   function setControls(mode) { cfg.controls = mode; saveCfg(); applyCfg(); }
   function setBlur(px) { cfg.blur = px; saveCfg(); applyCfg(); }
   function setDepthBlur(val) { cfg.depthBlur = val; saveCfg(); applyCfg(); }
+  function setGpuEco(val) { cfg.gpuEco = val; saveCfg(); applyCfg(); }
+  function setReduceMotion(val) { cfg.reduceMotion = val; saveCfg(); applyCfg(); }
+  function updateSettings(patch) {
+    Object.assign(cfg, patch);
+    saveCfg();
+    applyCfg();
+    updateClocks();
+  }
+  function resetDockDefaults() {
+    cfg.pinnedDock = [...ALL_APP_ORDER];
+    saveCfg();
+    renderDock();
+    onWindowStateChange(WM.getActiveWindow(), WM.getAllWindows());
+    toast('Dock Reset', 'Restored default Dock apps and removed custom separators.');
+  }
+
+  function toggleDesktopShortcut(appId) {
+    if (!Array.isArray(cfg.desktopShortcuts)) cfg.desktopShortcuts = [];
+    const idx = cfg.desktopShortcuts.indexOf(appId);
+    const appName = AuraApps.APPS[appId]?.name || appId;
+    if (idx >= 0) {
+      cfg.desktopShortcuts.splice(idx, 1);
+      if (cfg.desktopPositions) delete cfg.desktopPositions['app:' + appId];
+      toast('Desktop Shortcut', `Removed ${appName} from Desktop.`);
+    } else {
+      cfg.desktopShortcuts.push(appId);
+      toast('Desktop Shortcut', `Added ${appName} shortcut to Desktop.`);
+    }
+    saveCfg();
+    renderDesktopIcons();
+  }
+
+  function autoArrangeDesktop() {
+    cfg.desktopPositions = {};
+    saveCfg();
+    renderDesktopIcons();
+    toast('Desktop', 'Auto-arranged desktop icons.');
+  }
 
   function togglePinDock(appId) {
     const idx = cfg.pinnedDock.indexOf(appId);
@@ -256,6 +309,61 @@
     return win;
   }
 
+  function cleanDockList(list) {
+    const out = [];
+    for (const entry of list) {
+      if (entry === 'sep') {
+        if (out.length && out[out.length - 1] !== 'sep') out.push('sep');
+      } else if (AuraApps.APPS[entry] && !out.includes(entry)) {
+        out.push(entry);
+      }
+    }
+    while (out.length && out[out.length - 1] === 'sep') out.pop();
+    return out;
+  }
+
+  function toggleDockSeparatorAfter(appId) {
+    const idx = cfg.pinnedDock.indexOf(appId);
+    if (idx < 0) return;
+    if (cfg.pinnedDock[idx + 1] === 'sep') {
+      cfg.pinnedDock.splice(idx + 1, 1);
+      toast('Dock', 'Removed group separator.');
+    } else {
+      cfg.pinnedDock.splice(idx + 1, 0, 'sep');
+      toast('Dock', 'Added group separator on Dock.');
+    }
+    cfg.pinnedDock = cleanDockList(cfg.pinnedDock);
+    saveCfg();
+    renderDock();
+    onWindowStateChange(WM.getActiveWindow(), WM.getAllWindows());
+  }
+
+  function removeDockSeparatorAt(sepIdx) {
+    if (cfg.pinnedDock[sepIdx] === 'sep') {
+      cfg.pinnedDock.splice(sepIdx, 1);
+      cfg.pinnedDock = cleanDockList(cfg.pinnedDock);
+      saveCfg();
+      renderDock();
+      onWindowStateChange(WM.getActiveWindow(), WM.getAllWindows());
+      toast('Dock', 'Removed group separator.');
+    }
+  }
+
+  function reorderDockApp(fromAppId, toAppId, insertAfter) {
+    if (!fromAppId || !toAppId || fromAppId === toAppId) return;
+    if (!cfg.pinnedDock.includes(fromAppId)) cfg.pinnedDock.push(fromAppId);
+    const fromIdx = cfg.pinnedDock.indexOf(fromAppId);
+    if (fromIdx < 0) return;
+    cfg.pinnedDock.splice(fromIdx, 1);
+    let toIdx = cfg.pinnedDock.indexOf(toAppId);
+    if (toIdx < 0) cfg.pinnedDock.push(fromAppId);
+    else cfg.pinnedDock.splice(insertAfter ? toIdx + 1 : toIdx, 0, fromAppId);
+    cfg.pinnedDock = cleanDockList(cfg.pinnedDock);
+    saveCfg();
+    renderDock();
+    onWindowStateChange(WM.getActiveWindow(), WM.getAllWindows());
+  }
+
   function showAppContextMenu(x, y, appId) {
     const app = AuraApps.APPS[appId];
     if (!app) return;
@@ -283,10 +391,20 @@
       );
     }
 
+    const onDesktop = Array.isArray(cfg.desktopShortcuts) && cfg.desktopShortcuts.includes(appId);
+    const pinIdx = cfg.pinnedDock.indexOf(appId);
+    const hasSepAfter = pinIdx >= 0 && cfg.pinnedDock[pinIdx + 1] === 'sep';
     items.push(
       { sep: true },
-      { label: isPinned ? 'Unpin from Dock' : 'Pin to Dock', action: () => togglePinDock(appId) }
+      { label: isPinned ? 'Unpin from Dock' : 'Pin to Dock', action: () => togglePinDock(appId) },
+      { label: onDesktop ? 'Remove from Desktop' : 'Add Shortcut to Desktop', action: () => toggleDesktopShortcut(appId) }
     );
+    if (isPinned && pinIdx < cfg.pinnedDock.length - 1) {
+      items.push({
+        label: hasSepAfter ? 'Remove Separator After' : 'Add Separator After',
+        action: () => toggleDockSeparatorAfter(appId)
+      });
+    }
 
     if (wins.length) {
       items.push({
@@ -302,17 +420,24 @@
   function renderDock() {
     const container = document.getElementById('dock-apps');
     const runningIds = Array.from(new Set(WM.getAllWindows().map(w => w.appId)));
-    const visibleIds = Array.from(new Set([...cfg.pinnedDock, ...runningIds])).filter(id => AuraApps.APPS[id]);
+    const extraRunning = runningIds.filter(id => AuraApps.APPS[id] && !cfg.pinnedDock.includes(id));
+    const entries = [...cfg.pinnedDock, ...extraRunning];
 
-    container.innerHTML = visibleIds.map(id => {
-      const app = AuraApps.APPS[id];
-      return `
-        <button class="dock-item" data-app="${id}" title="${app.name}">
-          <span class="dock-icon ${app.iconClass}">${app.iconSvg}</span>
-          <span class="dock-tooltip">${app.name}</span>
-        </button>
-      `;
-    }).join('');
+    let html = '';
+    entries.forEach((entry, idx) => {
+      if (entry === 'sep') {
+        html += `<div class="dock-custom-sep" data-sep-idx="${idx}" title="Group Separator (Right-click to remove)"></div>`;
+      } else if (AuraApps.APPS[entry]) {
+        const app = AuraApps.APPS[entry];
+        html += `
+          <button class="dock-item" draggable="true" data-app="${entry}" title="${app.name}">
+            <span class="dock-icon ${app.iconClass}">${app.iconSvg}</span>
+            <span class="dock-tooltip">${app.name}</span>
+          </button>
+        `;
+      }
+    });
+    container.innerHTML = html;
 
     const items = Array.from(document.querySelectorAll('#dock .dock-item'));
     items.forEach((btn, idx) => {
@@ -323,6 +448,20 @@
       };
       btn.onmouseleave = () => items.forEach(x => x.classList.remove('dock-neighbor'));
     });
+
+    // Right-click on custom separators to remove
+    container.querySelectorAll('.dock-custom-sep').forEach(sep => {
+      sep.addEventListener('contextmenu', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const sepIdx = Number(sep.dataset.sepIdx);
+        showContextMenu(e.clientX, e.clientY, [
+          { label: 'Remove Separator', danger: true, action: () => removeDockSeparatorAt(sepIdx) }
+        ], { aboveDock: true });
+      });
+    });
+
+    let draggedAppId = null;
 
     container.querySelectorAll('.dock-item').forEach(btn => {
       const id = btn.dataset.app;
@@ -343,6 +482,44 @@
         e.preventDefault();
         e.stopPropagation();
         showAppContextMenu(e.clientX, e.clientY, id);
+      });
+
+      // Drag-and-drop reorder on Dock
+      btn.addEventListener('dragstart', e => {
+        draggedAppId = id;
+        btn.classList.add('dock-dragging');
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', id);
+        }
+      });
+      btn.addEventListener('dragend', () => {
+        draggedAppId = null;
+        btn.classList.remove('dock-dragging');
+        container.querySelectorAll('.dock-drop-before, .dock-drop-after').forEach(x => {
+          x.classList.remove('dock-drop-before', 'dock-drop-after');
+        });
+      });
+      btn.addEventListener('dragover', e => {
+        if (!draggedAppId || draggedAppId === id) return;
+        e.preventDefault();
+        const r = btn.getBoundingClientRect();
+        const after = e.clientX > r.left + r.width / 2;
+        btn.classList.toggle('dock-drop-before', !after);
+        btn.classList.toggle('dock-drop-after', after);
+      });
+      btn.addEventListener('dragleave', () => {
+        btn.classList.remove('dock-drop-before', 'dock-drop-after');
+      });
+      btn.addEventListener('drop', e => {
+        e.preventDefault();
+        const fromId = draggedAppId || e.dataTransfer?.getData('text/plain');
+        const r = btn.getBoundingClientRect();
+        const after = e.clientX > r.left + r.width / 2;
+        btn.classList.remove('dock-drop-before', 'dock-drop-after');
+        if (fromId && fromId !== id) {
+          reorderDockApp(fromId, id, after);
+        }
       });
     });
   }
@@ -369,8 +546,16 @@
   }
 
   /* ------------------------------------------------------------------------
-     Desktop Icons & Marquee Selection
+     Desktop Icons (Free Drag-and-Drop, Drop to Folder/Trash, App Shortcuts)
      ------------------------------------------------------------------------ */
+  function getAutoIconPos(idx) {
+    const viewH = Math.max(600, window.innerHeight || 720);
+    const colH = Math.max(4, Math.floor((viewH - 104) / 98));
+    const col = Math.floor(idx / colH);
+    const row = idx % colH;
+    return { x: 18 + col * 92, y: 18 + row * 98 };
+  }
+
   function renderDesktopIcons() {
     const wrap = document.getElementById('desktop-icons');
     const desktopItems = VFS.listDir('/Desktop');
@@ -380,58 +565,187 @@
 
     const pinned = [
       {
+        key: 'sys:aura-hd',
         label: 'Aura HD',
         appId: 'explorer',
+        dropFolder: '/',
         onOpen: () => launchApp('explorer', { path: '/' }),
         icon: `<span class="desktop-icon-glyph app-ic-explorer">${AuraApps.APPS.explorer.iconSvg}</span>`
       },
       {
+        key: 'sys:documents',
         label: 'Documents',
         appId: 'explorer',
+        dropFolder: '/Documents',
         onOpen: () => launchApp('explorer', { path: '/Documents' }),
         icon: `<span class="desktop-icon-glyph" style="background:linear-gradient(145deg,#60a5fa,#2563eb);">${AuraApps.fileIconSvg({ type: 'folder' }, 30)}</span>`
-      },
-      {
-        label: 'Design Studio',
-        appId: 'studio',
-        onOpen: () => launchApp('studio'),
-        icon: `<span class="desktop-icon-glyph app-ic-studio">${AuraApps.APPS.studio.iconSvg}</span>`
       }
     ];
 
+    const appShortcuts = (Array.isArray(cfg.desktopShortcuts) ? cfg.desktopShortcuts : [])
+      .filter(id => AuraApps.APPS[id])
+      .map(id => {
+        const app = AuraApps.APPS[id];
+        return {
+          key: 'app:' + id,
+          label: app.name,
+          appId: id,
+          isShortcut: true,
+          onOpen: () => launchApp(id),
+          icon: `<span class="desktop-icon-glyph ${app.iconClass}">${app.iconSvg}</span>`
+        };
+      });
+
     const vfsIcons = desktopItems.map(item => ({
+      key: 'vfs:' + item.path,
       label: item.name,
       path: item.path,
+      dropFolder: item.type === 'folder' ? item.path : null,
       item,
       onOpen: () => {
         if (item.type === 'folder') launchApp('explorer', { path: item.path });
         else if (['png', 'jpg', 'jpeg', 'svg', 'webp'].includes((item.ext || '').toLowerCase())) launchApp('photos', { openPath: item.path });
+        else if (['js', 'ts', 'json', 'html', 'css'].includes((item.ext || '').toLowerCase())) launchApp('code', { openPath: item.path });
         else launchApp('notes', { openPath: item.path });
       },
       icon: `<span class="desktop-icon-glyph" style="background:rgba(15,23,42,0.34);backdrop-filter:blur(8px);">${AuraApps.fileIconSvg(item, 32)}</span>`
     }));
 
-    const all = [...pinned, ...vfsIcons];
-    wrap.innerHTML = all.map((entry, i) => `
-      <div class="desktop-icon" data-idx="${i}" style="--stagger:${i}">
-        ${entry.icon}
-        <span class="desktop-icon-label">${entry.label}</span>
-      </div>
-    `).join('');
+    const all = [...pinned, ...appShortcuts, ...vfsIcons];
+    const savedPos = cfg.desktopPositions || {};
+    const maxX = Math.max(400, (window.innerWidth || 1280) - 102);
+    const maxY = Math.max(480, (window.innerHeight || 720) - 172);
+
+    wrap.innerHTML = all.map((entry, i) => {
+      const pos = savedPos[entry.key] || getAutoIconPos(i);
+      const x = Math.max(8, Math.min(maxX, pos.x));
+      const y = Math.max(8, Math.min(maxY, pos.y));
+      return `
+        <div class="desktop-icon" data-idx="${i}" data-key="${entry.key}" ${entry.dropFolder ? `data-drop-folder="${entry.dropFolder}"` : ''} style="left:${x}px;top:${y}px;--stagger:${i}">
+          ${entry.icon}
+          <span class="desktop-icon-label">${entry.label}</span>
+        </div>
+      `;
+    }).join('');
 
     wrap.querySelectorAll('.desktop-icon').forEach(el => {
       const entry = all[Number(el.dataset.idx)];
+
       el.addEventListener('click', e => {
         e.stopPropagation();
+        if (el.dataset.wasDragged === '1') {
+          el.dataset.wasDragged = '';
+          return;
+        }
         if (!e.ctrlKey && !e.metaKey) {
           wrap.querySelectorAll('.desktop-icon').forEach(x => x.classList.remove('selected'));
         }
         el.classList.toggle('selected');
       });
+
       el.addEventListener('dblclick', e => {
         e.stopPropagation();
         entry.onOpen();
       });
+
+      // Drag & Drop Desktop Icon (reposition freely OR drop VFS item into folder / Trash)
+      el.addEventListener('mousedown', e => {
+        if (e.button !== 0) return;
+        e.stopPropagation();
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const origLeft = parseFloat(el.style.left) || 18;
+        const origTop = parseFloat(el.style.top) || 18;
+        let moved = false;
+        let hoverTarget = null;
+
+        function clearDropHighlights() {
+          document.querySelectorAll('.drop-target').forEach(n => n.classList.remove('drop-target'));
+          hoverTarget = null;
+        }
+
+        function onMove(ev) {
+          const dx = ev.clientX - startX;
+          const dy = ev.clientY - startY;
+          if (!moved && Math.hypot(dx, dy) < 6) return;
+          if (!moved) {
+            moved = true;
+            el.classList.add('dragging');
+          }
+          const nx = Math.max(8, Math.min(window.innerWidth - 96, origLeft + dx));
+          const ny = Math.max(8, Math.min(window.innerHeight - 166, origTop + dy));
+          el.style.left = nx + 'px';
+          el.style.top = ny + 'px';
+
+          // Drop target detection for VFS items (folders + Trash)
+          clearDropHighlights();
+          if (entry.path) {
+            const trashEl = document.getElementById('trash-btn');
+            const tr = trashEl?.getBoundingClientRect();
+            if (tr && ev.clientX >= tr.left && ev.clientX <= tr.right && ev.clientY >= tr.top && ev.clientY <= tr.bottom) {
+              trashEl.classList.add('drop-target');
+              hoverTarget = { type: 'trash' };
+              return;
+            }
+            const candidates = wrap.querySelectorAll('.desktop-icon[data-drop-folder]');
+            for (const cand of candidates) {
+              if (cand === el) continue;
+              const r = cand.getBoundingClientRect();
+              if (ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom) {
+                cand.classList.add('drop-target');
+                hoverTarget = { type: 'folder', path: cand.dataset.dropFolder, label: cand.querySelector('.desktop-icon-label')?.textContent || cand.dataset.dropFolder };
+                break;
+              }
+            }
+          }
+        }
+
+        function onUp() {
+          document.removeEventListener('mousemove', onMove);
+          document.removeEventListener('mouseup', onUp);
+          el.classList.remove('dragging');
+          const target = hoverTarget;
+          clearDropHighlights();
+          if (!moved) return;
+          el.dataset.wasDragged = '1';
+
+          if (target && entry.path) {
+            if (target.type === 'trash') {
+              VFS.deleteItem(entry.path);
+              if (cfg.desktopPositions) delete cfg.desktopPositions[entry.key];
+              saveCfg();
+              toast('Trash', `Moved "${entry.label}" to Trash.`);
+              return;
+            }
+            if (target.type === 'folder') {
+              const res = VFS.moveItem(entry.path, target.path);
+              if (res.ok) {
+                if (cfg.desktopPositions) delete cfg.desktopPositions[entry.key];
+                saveCfg();
+                toast('File Moved', `Moved "${entry.label}" → ${target.label}`);
+              } else {
+                toast('Move Failed', res.error || 'Could not move item.');
+                el.style.left = origLeft + 'px';
+                el.style.top = origTop + 'px';
+              }
+              return;
+            }
+          }
+
+          // Snap gently to 12px grid & persist coordinates
+          const finalX = Math.round((parseFloat(el.style.left) || origLeft) / 12) * 12;
+          const finalY = Math.round((parseFloat(el.style.top) || origTop) / 12) * 12;
+          el.style.left = finalX + 'px';
+          el.style.top = finalY + 'px';
+          if (!cfg.desktopPositions) cfg.desktopPositions = {};
+          cfg.desktopPositions[entry.key] = { x: finalX, y: finalY };
+          saveCfg();
+        }
+
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+      });
+
       el.addEventListener('contextmenu', e => {
         e.preventDefault();
         e.stopPropagation();
@@ -464,6 +778,109 @@
           showAppContextMenu(e.clientX, e.clientY, entry.appId);
         }
       });
+    });
+  }
+
+  /* ------------------------------------------------------------------------
+     Draggable & Pinnable Desktop Clock Widget
+     ------------------------------------------------------------------------ */
+  function applyWidgetState() {
+    const widget = document.getElementById('desktop-widget');
+    if (!widget) return;
+    widget.classList.toggle('hidden', cfg.widgetVisible === false);
+    widget.classList.toggle('pinned', Boolean(cfg.widgetPinned));
+    const pinBtn = document.getElementById('widget-pin-btn');
+    if (pinBtn) pinBtn.title = cfg.widgetPinned ? 'Unpin Widget (Allow Moving)' : 'Pin Widget Position';
+
+    if (cfg.widgetPos && typeof cfg.widgetPos.left === 'number' && typeof cfg.widgetPos.top === 'number') {
+      widget.style.right = 'auto';
+      widget.style.left = Math.max(12, Math.min(window.innerWidth - 266, cfg.widgetPos.left)) + 'px';
+      widget.style.top = Math.max(12, Math.min(window.innerHeight - 200, cfg.widgetPos.top)) + 'px';
+    } else {
+      widget.style.left = 'auto';
+      widget.style.right = '22px';
+      widget.style.top = '20px';
+    }
+  }
+
+  function snapWidget(corner) {
+    const w = 254, h = 148, pad = 20;
+    if (corner === 'tr') cfg.widgetPos = null;
+    else if (corner === 'tl') cfg.widgetPos = { left: pad, top: pad };
+    else if (corner === 'br') cfg.widgetPos = { left: window.innerWidth - w - pad, top: window.innerHeight - h - 88 };
+    else if (corner === 'center') cfg.widgetPos = { left: Math.round((window.innerWidth - w) / 2), top: 28 };
+    saveCfg();
+    applyWidgetState();
+  }
+
+  function setupWidgetInteractions() {
+    const widget = document.getElementById('desktop-widget');
+    const pinBtn = document.getElementById('widget-pin-btn');
+    if (!widget) return;
+
+    pinBtn?.addEventListener('click', e => {
+      e.stopPropagation();
+      cfg.widgetPinned = !cfg.widgetPinned;
+      saveCfg();
+      applyWidgetState();
+      toast('Clock Widget', cfg.widgetPinned ? 'Widget pinned in place.' : 'Widget unpinned — drag to move.');
+    });
+
+    widget.addEventListener('mousedown', e => {
+      if (e.button !== 0 || cfg.widgetPinned || e.target.closest('button')) return;
+      e.stopPropagation();
+      const rect = widget.getBoundingClientRect();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let moved = false;
+
+      function onMove(ev) {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) < 4) return;
+        if (!moved) {
+          moved = true;
+          widget.classList.add('dragging');
+          widget.style.right = 'auto';
+        }
+        const left = Math.max(10, Math.min(window.innerWidth - rect.width - 10, rect.left + dx));
+        const top = Math.max(10, Math.min(window.innerHeight - rect.height - 80, rect.top + dy));
+        widget.style.left = left + 'px';
+        widget.style.top = top + 'px';
+      }
+
+      function onUp() {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        widget.classList.remove('dragging');
+        if (!moved) return;
+        cfg.widgetPos = { left: parseFloat(widget.style.left), top: parseFloat(widget.style.top) };
+        saveCfg();
+      }
+
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+    });
+
+    widget.addEventListener('contextmenu', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      showContextMenu(e.clientX, e.clientY, [
+        {
+          label: cfg.widgetPinned ? 'Unpin Widget (Allow Drag)' : 'Pin Widget Position',
+          action: () => { cfg.widgetPinned = !cfg.widgetPinned; saveCfg(); applyWidgetState(); }
+        },
+        { sep: true },
+        { label: 'Snap Top-Right', action: () => snapWidget('tr') },
+        { label: 'Snap Top-Left', action: () => snapWidget('tl') },
+        { label: 'Snap Bottom-Right', action: () => snapWidget('br') },
+        { sep: true },
+        {
+          label: 'Hide Widget',
+          danger: true,
+          action: () => { cfg.widgetVisible = false; saveCfg(); applyWidgetState(); }
+        }
+      ]);
     });
   }
 
@@ -546,11 +963,17 @@
           })
         },
         { sep: true },
+        { label: 'Auto-Arrange Icons', action: autoArrangeDesktop },
+        {
+          label: cfg.widgetVisible === false ? 'Show Clock Widget' : 'Hide Clock Widget',
+          action: () => { cfg.widgetVisible = cfg.widgetVisible === false; saveCfg(); applyWidgetState(); }
+        },
+        { sep: true },
         { label: 'Switch Theme (Dark / Light)', action: () => setTheme(cfg.theme === 'dark' ? 'light' : 'dark') },
         { label: 'Change Wallpaper...', action: () => launchApp('settings') },
         { sep: true },
         { label: 'Open Terminal', action: () => launchApp('terminal') },
-        { label: 'Lock Screen', action: lockScreen },
+        { label: 'Lock Screen', action: () => lockScreen(false) },
         { label: 'Restart to Boot Menu', action: openBootMenu }
       ]);
     });
@@ -653,6 +1076,14 @@
             const next = cfg.depthBlur === 'off' ? 'on' : 'off';
             setDepthBlur(next);
             toast('Window Focus Blur', `Background window blur turned ${next.toUpperCase()}.`);
+          }
+        },
+        {
+          label: `GPU Eco Mode: ${cfg.gpuEco === 'on' ? 'On' : 'Off'}`,
+          action: () => {
+            const next = cfg.gpuEco === 'on' ? 'off' : 'on';
+            setGpuEco(next);
+            toast('GPU Eco Mode', next === 'on' ? 'Enabled lighter blur for lower GPU load.' : 'Restored full frosted glass blur.');
           }
         },
         { sep: true },
@@ -849,15 +1280,17 @@
      ------------------------------------------------------------------------ */
   function updateClocks() {
     const now = new Date();
-    const hm = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-    const hms = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const hour12 = cfg.clock24h === false;
+    const hm = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12 });
+    const hms = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12 });
+    const trayTime = cfg.showSeconds ? hms : hm;
     const numericDate = now.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
     const fullDate = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
     const weekday = now.toLocaleDateString('en-US', { weekday: 'long' });
     const monthDay = now.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
 
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-    set('menubar-time', hm);
+    set('menubar-time', trayTime);
     set('menubar-date', numericDate);
     set('widget-time', hm);
     set('widget-day', weekday);
@@ -895,10 +1328,71 @@
   }
 
   /* ------------------------------------------------------------------------
-     Boot Manager + Boot Splash + Password Lock Screen (PIN: 1234)
+     Boot Manager + Real UEFI Utility + Windows Boot Splash + Dynamic PIN Lock
      ------------------------------------------------------------------------ */
   let selectedBootIdx = 0;
   let bootingInProgress = false;
+
+  function syncUefiForm() {
+    const stats = VFS.getStats();
+    const badge = document.getElementById('uefi-vfs-stats');
+    if (badge) badge.textContent = `${stats.files} files · ${stats.folders} folders · ${stats.kb} KB`;
+
+    const selMode = document.getElementById('uefi-default-mode');
+    const pinInput = document.getElementById('uefi-pin-input');
+    const chkFast = document.getElementById('uefi-fast-boot');
+    const chkReqPin = document.getElementById('uefi-require-pin');
+    const chkDepth = document.getElementById('uefi-depth-blur');
+    const chkEco = document.getElementById('uefi-gpu-eco');
+
+    if (selMode) selMode.value = cfg.defaultBootMode || 'hybrid-dark';
+    if (pinInput) pinInput.value = cfg.pin || '1234';
+    if (chkFast) chkFast.checked = Boolean(cfg.fastBoot);
+    if (chkReqPin) chkReqPin.checked = cfg.requirePin !== false;
+    if (chkDepth) chkDepth.checked = cfg.depthBlur !== 'off';
+    if (chkEco) chkEco.checked = cfg.gpuEco === 'on';
+  }
+
+  function saveUefiFromForm() {
+    const selMode = document.getElementById('uefi-default-mode');
+    const pinInput = document.getElementById('uefi-pin-input');
+    const chkFast = document.getElementById('uefi-fast-boot');
+    const chkReqPin = document.getElementById('uefi-require-pin');
+    const chkDepth = document.getElementById('uefi-depth-blur');
+    const chkEco = document.getElementById('uefi-gpu-eco');
+
+    const newPin = (pinInput?.value || '').trim();
+    if (chkReqPin?.checked && newPin.length < 1) {
+      document.getElementById('boot-hint').textContent = 'UEFI Error: PIN cannot be empty when Require PIN is enabled.';
+      pinInput?.focus();
+      return false;
+    }
+
+    cfg.defaultBootMode = selMode?.value || 'hybrid-dark';
+    cfg.fastBoot = Boolean(chkFast?.checked);
+    cfg.requirePin = Boolean(chkReqPin?.checked);
+    if (newPin) cfg.pin = newPin;
+    cfg.depthBlur = chkDepth?.checked ? 'on' : 'off';
+    cfg.gpuEco = chkEco?.checked ? 'on' : 'off';
+    saveCfg();
+    applyCfg();
+    return true;
+  }
+
+  function exportVfsBackup() {
+    const json = VFS.exportJSON();
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `auraos-vfs-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const hint = document.getElementById('boot-hint');
+    if (hint) hint.textContent = 'Exported VFS JSON backup to your computer.';
+  }
 
   function openBootMenu() {
     closeAllPopovers();
@@ -917,7 +1411,7 @@
     picker.classList.remove('hidden');
     splash.classList.add('hidden');
     uefi.classList.add('hidden');
-    selectedBootIdx = 0;
+    selectedBootIdx = cfg.defaultBootMode === 'hybrid-light' ? 1 : 0;
     syncBootSelection();
   }
 
@@ -926,13 +1420,16 @@
     opts.forEach((o, i) => o.classList.toggle('selected', i === selectedBootIdx));
     const uefiPanel = document.getElementById('boot-uefi-panel');
     const mode = opts[selectedBootIdx]?.dataset.bootMode;
-    uefiPanel.classList.toggle('hidden', mode !== 'uefi');
+    const isUefi = mode === 'uefi';
+    uefiPanel.classList.toggle('hidden', !isUefi);
+    if (isUefi) syncUefiForm();
   }
 
   function startBootSequence(mode) {
     if (bootingInProgress) return;
     if (mode === 'uefi') {
       document.getElementById('boot-uefi-panel').classList.remove('hidden');
+      syncUefiForm();
       return;
     }
     bootingInProgress = true;
@@ -942,37 +1439,37 @@
     const screen = document.getElementById('boot-screen');
     const picker = document.getElementById('boot-picker');
     const splash = document.getElementById('boot-splash');
-    const fill = document.getElementById('boot-progress-fill');
     const status = document.getElementById('boot-status-text');
 
+    screen.classList.remove('hidden', 'fade-out');
     picker.classList.add('hidden');
     splash.classList.remove('hidden');
-    fill.style.width = '8%';
-    status.textContent = 'Initializing AuraOS Kernel...';
+    status.textContent = 'Starting AuraOS...';
 
     const steps = [
-      { delay: 220, pct: '36%', text: 'Mounting Virtual File System...' },
-      { delay: 540, pct: '70%', text: 'Starting Hybrid Window Manager...' },
-      { delay: 880, pct: '100%', text: 'Ready · Launching AuraLogin...' }
+      { delay: 280, text: 'Mounting Virtual File System...' },
+      { delay: 620, text: 'Loading Hybrid Window Manager...' },
+      { delay: 980, text: cfg.requirePin === false ? 'Welcome back, Aura Designer' : 'Preparing AuraLogin...' }
     ];
 
     steps.forEach(st => {
-      setTimeout(() => {
-        fill.style.width = st.pct;
-        status.textContent = st.text;
-      }, st.delay);
+      setTimeout(() => { status.textContent = st.text; }, st.delay);
     });
 
     setTimeout(() => {
       screen.classList.add('fade-out');
       document.body.classList.remove('os-booting');
-      lockScreen(true);
+      if (cfg.requirePin === false) {
+        unlockScreen();
+      } else {
+        lockScreen(true);
+      }
       setTimeout(() => {
         screen.classList.add('hidden');
         screen.classList.remove('fade-out');
         bootingInProgress = false;
       }, 450);
-    }, 1180);
+    }, 1260);
   }
 
   function setupBootMenu() {
@@ -990,19 +1487,28 @@
     });
 
     document.getElementById('boot-start-now').addEventListener('click', () => {
-      const mode = opts[selectedBootIdx]?.dataset.bootMode || 'hybrid-dark';
-      startBootSequence(mode === 'uefi' ? 'hybrid-dark' : mode);
+      const mode = opts[selectedBootIdx]?.dataset.bootMode || cfg.defaultBootMode || 'hybrid-dark';
+      if (mode === 'uefi') {
+        if (saveUefiFromForm()) startBootSequence(cfg.defaultBootMode);
+      } else {
+        startBootSequence(mode);
+      }
     });
 
+    document.getElementById('uefi-export-vfs').addEventListener('click', exportVfsBackup);
     document.getElementById('uefi-reset-vfs').addEventListener('click', () => {
       VFS.resetFS();
+      syncUefiForm();
       document.getElementById('boot-hint').textContent = 'VFS storage restored to factory defaults.';
     });
-    document.getElementById('uefi-boot-now').addEventListener('click', () => startBootSequence('hybrid-dark'));
+    document.getElementById('uefi-boot-now').addEventListener('click', () => {
+      if (saveUefiFromForm()) startBootSequence(cfg.defaultBootMode);
+    });
 
     document.addEventListener('keydown', e => {
       const screen = document.getElementById('boot-screen');
       if (screen.classList.contains('hidden') || bootingInProgress) return;
+      if (e.target.closest('input, select')) return;
       if (e.key === 'ArrowRight') {
         selectedBootIdx = (selectedBootIdx + 1) % opts.length;
         syncBootSelection();
@@ -1010,10 +1516,18 @@
         selectedBootIdx = (selectedBootIdx - 1 + opts.length) % opts.length;
         syncBootSelection();
       } else if (e.key === 'Enter') {
-        const mode = opts[selectedBootIdx]?.dataset.bootMode || 'hybrid-dark';
-        startBootSequence(mode === 'uefi' ? 'hybrid-dark' : mode);
+        const mode = opts[selectedBootIdx]?.dataset.bootMode || cfg.defaultBootMode || 'hybrid-dark';
+        if (mode === 'uefi') {
+          if (saveUefiFromForm()) startBootSequence(cfg.defaultBootMode);
+        } else {
+          startBootSequence(mode);
+        }
       }
     });
+  }
+
+  function getActivePin() {
+    return (cfg.pin && String(cfg.pin).trim()) || '1234';
   }
 
   function lockScreen(fromBoot = false) {
@@ -1024,12 +1538,19 @@
     const input = document.getElementById('lock-password');
     const err = document.getElementById('lock-error');
     const wrap = document.getElementById('lock-input-wrap');
+    const dotsWrap = document.getElementById('lock-dots');
+    const activePin = getActivePin();
+
+    if (dotsWrap) {
+      dotsWrap.innerHTML = Array.from({ length: Math.max(4, activePin.length) }, () => '<span></span>').join('');
+    }
+    input.placeholder = activePin === '1234' ? 'Enter PIN (1234)' : 'Enter your PIN';
 
     lock.classList.remove('hidden', 'unlocking');
     wrap.classList.remove('error');
     input.value = '';
     updateLockDots('');
-    err.textContent = 'PIN mặc định: 1234';
+    err.textContent = activePin === '1234' ? 'PIN mặc định: 1234' : 'Nhập mã PIN UEFI đã đặt';
     err.classList.remove('is-err');
     setTimeout(() => input.focus(), fromBoot ? 140 : 60);
   }
@@ -1045,7 +1566,6 @@
     lock.classList.add('unlocking');
     document.body.classList.remove('os-locked');
 
-    // Trigger staggered desktop animations!
     document.body.classList.remove('os-reveal');
     void document.body.offsetWidth;
     document.body.classList.add('os-reveal');
@@ -1053,6 +1573,8 @@
     setTimeout(() => {
       lock.classList.add('hidden');
       lock.classList.remove('unlocking');
+      renderDesktopIcons();
+      applyWidgetState();
       if (!firstUnlockDone) {
         firstUnlockDone = true;
         launchApp('explorer', { path: '/Desktop', left: 132, top: 38 });
@@ -1070,21 +1592,21 @@
       const val = e.target.value;
       updateLockDots(val);
       wrap.classList.remove('error');
-      // Auto-unlock smoothly once exact 4-digit PIN is typed
-      if (val === OS_PIN) {
+      if (val === getActivePin()) {
         setTimeout(() => unlockScreen(), 140);
       }
     });
 
     form.addEventListener('submit', e => {
       e.preventDefault();
-      if (input.value === OS_PIN) {
+      const expected = getActivePin();
+      if (input.value === expected) {
         unlockScreen();
       } else {
         wrap.classList.remove('error');
         void wrap.offsetWidth;
         wrap.classList.add('error');
-        err.textContent = 'Sai mật khẩu! Thử lại (mật khẩu: 1234)';
+        err.textContent = expected === '1234' ? 'Sai mật khẩu! Thử lại (mật khẩu: 1234)' : 'Sai mã PIN! Thử lại hoặc mở Boot Menu → UEFI.';
         err.classList.add('is-err');
         input.value = '';
         updateLockDots('');
@@ -1109,10 +1631,25 @@
   }
 
   function bindGlobalUI() {
-    // Start Menu
-    document.getElementById('start-btn').addEventListener('click', e => {
+    // Start Menu (Left-Click & Power User Right-Click Menu)
+    const startBtn = document.getElementById('start-btn');
+    startBtn.addEventListener('click', e => {
       e.stopPropagation();
       toggleStartMenu();
+    });
+    startBtn.addEventListener('contextmenu', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      showContextMenu(e.clientX, e.clientY, [
+        { label: 'Explorer', action: () => launchApp('explorer') },
+        { label: 'Terminal', action: () => launchApp('terminal') },
+        { label: 'System Monitor', action: () => launchApp('monitor') },
+        { label: 'Settings', action: () => launchApp('settings') },
+        { label: 'Spotlight Search', kbd: 'Ctrl+K', action: openSpotlight },
+        { sep: true },
+        { label: 'Lock Screen', action: () => lockScreen(false) },
+        { label: 'Restart to Boot / UEFI', danger: true, action: openBootMenu }
+      ], { aboveDock: true });
     });
     document.getElementById('start-search-input').addEventListener('input', e => renderStartMenu(e.target.value));
     document.getElementById('start-open-explorer').addEventListener('click', () => launchApp('explorer'));
@@ -1257,6 +1794,12 @@
       }
     });
 
+    // Global Context Menu Guard: block default browser right-click everywhere except text inputs
+    document.addEventListener('contextmenu', e => {
+      if (e.target.closest('input, textarea, [contenteditable="true"]')) return;
+      e.preventDefault();
+    });
+
     // Global Keyboard Shortcuts
     document.addEventListener('keydown', e => {
       if (!document.getElementById('boot-screen').classList.contains('hidden')) return;
@@ -1285,6 +1828,7 @@
     renderDesktopIcons();
     renderNotifications();
     setupDesktopInteractions();
+    setupWidgetInteractions();
     setupBottomLeftMenus();
     setupBootMenu();
     setupLockScreen();
@@ -1292,9 +1836,18 @@
     updateClocks();
     setInterval(updateClocks, 1000);
     VFS.subscribe(renderDesktopIcons);
+    window.addEventListener('resize', () => {
+      renderDesktopIcons();
+      applyWidgetState();
+    });
 
-    // Start at the Boot Menu!
-    openBootMenu();
+    // Respect UEFI Fast Boot setting!
+    if (cfg.fastBoot) {
+      document.body.classList.add('os-booting');
+      startBootSequence(cfg.defaultBootMode || 'hybrid-dark');
+    } else {
+      openBootMenu();
+    }
   }
 
   global.AuraOS = {
@@ -1311,6 +1864,13 @@
     setControls,
     setBlur,
     setDepthBlur,
+    setGpuEco,
+    setReduceMotion,
+    updateSettings,
+    resetDockDefaults,
+    exportVfsBackup,
+    toggleDesktopShortcut,
+    autoArrangeDesktop,
     lockScreen: () => lockScreen(false),
     openBootMenu
   };
